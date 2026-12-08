@@ -31,7 +31,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val comicRepository: ComicRepository,
     private val localComicRepository: LocalComicRepository,
     private val imageEnumerator: ImageEnumerator,
@@ -44,8 +44,11 @@ class ReaderViewModel @Inject constructor(
     /** 当前阅读的文件夹 URI，可能随"下一本"切换而变化 */
     @Volatile private var currentFolderUri: String? = savedStateHandle.get<String>("folderUri")
     private var imageLoadJob: Job? = null
+    private var navigationLoadJob: Job? = null
 
-    private val _uiState = MutableStateFlow(ReaderUiState())
+    private val _uiState = MutableStateFlow(ReaderUiState(
+        isCollectionReader = localComicId > 0 && currentFolderUri != null
+    ))
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     /** 合集中所有子漫画列表（用于计算下一本/上一本） */
@@ -226,12 +229,23 @@ class ReaderViewModel @Inject constructor(
     // ---- 合集导航：下一本 / 上一本 ----
 
     private fun loadSubfolderContext(localId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        navigationLoadJob?.cancel()
+        _uiState.update { it.copy(isNavigationLoading = true, navigationError = null) }
+        navigationLoadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                subfolderContext = localComicRepository.observeSubfolders(localId).first()
+                subfolderContext = withTimeout(5_000) { localComicRepository.observeSubfolders(localId).first() }
                     .sortedWith(compareBy(NaturalSort.comparator()) { it.name })
                 refreshNextPrevState()
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                _uiState.update { it.copy(navigationError = "漫画列表读取超时，请重试") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("Reader", "Cannot load adjacent comics", e)
+                _uiState.update { it.copy(navigationError = "漫画列表读取失败，请重试") }
+            } finally {
+                _uiState.update { it.copy(isNavigationLoading = false) }
+            }
         }
     }
 
@@ -244,30 +258,50 @@ class ReaderViewModel @Inject constructor(
             it.copy(
                 comic = it.comic?.let { comic -> comic.copy(title = sorted.getOrNull(index)?.name ?: comic.title) },
                 previousComicName = if (index >= 0) sorted.getOrNull(index - 1)?.name else null,
-                nextComicName = if (index >= 0) sorted.getOrNull(index + 1)?.name else null
+                nextComicName = if (index >= 0) sorted.getOrNull(index + 1)?.name else null,
+                comicPosition = index + 1,
+                comicCount = sorted.size,
+                navigationError = if (index < 0) "当前漫画不在作者列表中，可能已移动或删除，请重新读取列表" else null
             )
         }
     }
 
-    fun goToNextComic() {
+    fun goToNextComic() = goToAdjacentComic(1)
+
+    fun goToPreviousComic() = goToAdjacentComic(-1)
+
+    private fun goToAdjacentComic(offset: Int) {
+        val state = _uiState.value
+        if (state.isNavigationLoading || state.isLoading) return
+        if (state.navigationError != null) {
+            _uiState.update { it.copy(navigationMessage = state.navigationError) }
+            return
+        }
         val sorted = subfolderContext
         val uri = currentFolderUri ?: return
         val index = sorted.indexOfFirst { it.uri.toString() == uri }
-        if (index < 0) return
-        val next = sorted.getOrNull(index + 1) ?: return
-        currentFolderUri = next.uri.toString()
-        loadFromFolderUri(currentFolderUri!!)
+        if (index < 0) {
+            _uiState.update { it.copy(navigationMessage = "无法确定当前漫画的位置，请重新读取列表") }
+            return
+        }
+        val target = sorted.getOrNull(index + offset)
+        if (target == null) {
+            _uiState.update { it.copy(navigationMessage = if (offset > 0) "已经是此作者的最后一本漫画" else "已经是此作者的第一本漫画") }
+            return
+        }
+        val targetUri = target.uri.toString()
+        currentFolderUri = targetUri
+        savedStateHandle["folderUri"] = targetUri
+        loadFromFolderUri(targetUri)
         refreshNextPrevState()
     }
 
-    fun goToPreviousComic() {
-        val sorted = subfolderContext
-        val uri = currentFolderUri ?: return
-        val index = sorted.indexOfFirst { it.uri.toString() == uri }
-        val prev = sorted.getOrNull(index - 1) ?: return
-        currentFolderUri = prev.uri.toString()
-        loadFromFolderUri(currentFolderUri!!)
-        refreshNextPrevState()
+    fun retryNavigation() {
+        if (localComicId > 0) loadSubfolderContext(localComicId)
+    }
+
+    fun dismissNavigationMessage() {
+        _uiState.update { it.copy(navigationMessage = null) }
     }
 
     fun retry() {

@@ -46,6 +46,12 @@ fun ReaderScreen(onBack: () -> Unit, onEditTags: ((String) -> Unit)? = null, vie
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ratingError by viewModel.ratingError.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.navigationMessage) {
+        state.navigationMessage?.let {
+            snackbar.showSnackbar(it)
+            viewModel.dismissNavigationMessage()
+        }
+    }
     LaunchedEffect(ratingError) {
         ratingError?.let {
             snackbar.showSnackbar(it)
@@ -161,14 +167,24 @@ private fun ReaderContent(
                                 else Icons.AutoMirrored.Filled.Toc, "切换阅读模式")
                         }
                     }
-                    if (state.previousComicName != null || state.nextComicName != null) Row(Modifier.fillMaxWidth()) {
-                        TextButton(onClick = viewModel::goToPreviousComic, enabled = state.previousComicName != null,
-                            modifier = Modifier.weight(1f)) {
-                            Text("上一本", color = if (state.previousComicName != null) Color.White else Color.Gray)
+                    if (state.isCollectionReader) {
+                        when {
+                            state.isNavigationLoading -> Text("正在读取漫画列表…")
+                            state.navigationError != null -> {
+                                Text(state.navigationError)
+                                TextButton(onClick = viewModel::retryNavigation) { Text("重新读取列表") }
+                            }
+                            else -> Text("按名称顺序 · 第 ${state.comicPosition} / ${state.comicCount} 本")
                         }
-                        TextButton(onClick = viewModel::goToNextComic, enabled = state.nextComicName != null,
+                    }
+                    if (state.isCollectionReader && !state.isNavigationLoading && state.navigationError == null) Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = viewModel::goToPreviousComic, enabled = !state.isLoading,
                             modifier = Modifier.weight(1f)) {
-                            Text("下一本", color = if (state.nextComicName != null) Color.White else Color.Gray)
+                            Text(if (state.previousComicName != null) "上一本" else "已是第一本", color = Color.White)
+                        }
+                        TextButton(onClick = viewModel::goToNextComic, enabled = !state.isLoading,
+                            modifier = Modifier.weight(1f)) {
+                            Text(if (state.nextComicName != null) "下一本" else "已是最后一本", color = Color.White)
                         }
                     }
                 }

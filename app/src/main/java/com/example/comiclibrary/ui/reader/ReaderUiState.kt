@@ -19,5 +19,11 @@ data class ReaderUiState(
     /** 合集中下一本漫画名称，null 表示没有或不在合集中 */
     val nextComicName: String? = null,
     /** 合集中上一本漫画名称，null 表示没有或不在合集中 */
-    val previousComicName: String? = null
+    val previousComicName: String? = null,
+    val isCollectionReader: Boolean = false,
+    val isNavigationLoading: Boolean = false,
+    val comicPosition: Int = 0,
+    val comicCount: Int = 0,
+    val navigationError: String? = null,
+    val navigationMessage: String? = null
 )

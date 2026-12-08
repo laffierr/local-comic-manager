@@ -32,8 +32,8 @@ android {
         applicationId = "com.example.comiclibrary"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 56
-        versionName = "0.8.27"
+        versionCode = 57
+        versionName = "0.8.28"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
