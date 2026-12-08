@@ -14,8 +14,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Toc
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,28 +39,41 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import com.example.comiclibrary.ui.component.ErrorStateView
 import com.example.comiclibrary.ui.component.LoadingIndicator
+import com.example.comiclibrary.ui.localcomics.ComicRatingDialog
 
 @Composable
-fun ReaderScreen(onBack: () -> Unit, viewModel: ReaderViewModel = hiltViewModel()) {
+fun ReaderScreen(onBack: () -> Unit, onEditTags: ((String) -> Unit)? = null, viewModel: ReaderViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val ratingError by viewModel.ratingError.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(ratingError) {
+        ratingError?.let {
+            snackbar.showSnackbar(it)
+            viewModel.dismissRatingError()
+        }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             state.isLoading -> LoadingIndicator()
             state.error != null -> ErrorStateView(state.error!!, viewModel::retry)
             state.comic != null && state.imageUris.isNotEmpty() -> key(state.comic!!.folderUri) {
-                ReaderContent(state, viewModel, onBack)
+                ReaderContent(state, viewModel, onBack, onEditTags)
             }
         }
         if (state.isLoading || state.error != null) IconButton(onClick = onBack,
             modifier = Modifier.statusBarsPadding().align(Alignment.TopStart)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderContent(state: ReaderUiState, viewModel: ReaderViewModel, onBack: () -> Unit) {
+private fun ReaderContent(
+    state: ReaderUiState, viewModel: ReaderViewModel, onBack: () -> Unit, onEditTags: ((String) -> Unit)?
+) {
+    val comic = requireNotNull(state.comic)
     val total = state.imageUris.size
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     val pager = rememberPagerState(initialPage = 0, pageCount = { total })
@@ -68,7 +85,7 @@ private fun ReaderContent(state: ReaderUiState, viewModel: ReaderViewModel, onBa
     var pendingSeek by remember { mutableIntStateOf(-1) }
     // One observer for the active mode. No competing initial seek/mode/page effects.
     LaunchedEffect(state.readingMode) {
-        val target = if (!initialPositionSet) 0 else pendingSeek
+        val target = if (!initialPositionSet) state.currentPage.coerceIn(0, total - 1) else pendingSeek
         if (target >= 0) {
             if (state.readingMode == ReaderMode.SCROLL) list.scrollToItem(target) else pager.scrollToPage(target)
             viewModel.setCurrentPage(target)
@@ -105,8 +122,16 @@ private fun ReaderContent(state: ReaderUiState, viewModel: ReaderViewModel, onBa
         }
         // Only the bars take input; the centre stays available for vertical scrolling.
         AnimatedVisibility(state.showOverlay, modifier = Modifier.align(Alignment.TopCenter)) {
-            TopAppBar(title = { Text(state.comic!!.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            TopAppBar(title = { Text(comic.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                actions = {
+                    if (onEditTags != null) {
+                        IconButton(onClick = { onEditTags(comic.folderUri) }) {
+                            Icon(Icons.Outlined.Sell, "编辑漫画标签", tint = Color.White)
+                        }
+                        ReaderRatingButton(comic.folderUri, comic.title, viewModel)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = .85f),
                     titleContentColor = Color.White, navigationIconContentColor = Color.White))
         }
@@ -183,4 +208,23 @@ private fun ReaderPage(uri: String, index: Int, width: Int, height: Int, scrolli
             TextButton(onClick = { failed = false; loaded = false; retry++ }) { Text("重试此页") }
         }
     }
+}
+
+@Composable
+private fun ReaderRatingButton(folderUri: String, title: String, viewModel: ReaderViewModel) {
+    val scoreFlow = remember(folderUri, viewModel) { viewModel.observeRating(folderUri) }
+    val score by scoreFlow.collectAsStateWithLifecycle(initialValue = null)
+    var open by rememberSaveable(folderUri) { mutableStateOf(false) }
+
+    IconButton(onClick = { open = true }) {
+        Icon(
+            imageVector = if (score == null) Icons.Outlined.StarBorder else Icons.Filled.Star,
+            contentDescription = score?.let { "漫画评分，当前 $it 分" } ?: "给漫画评分",
+            tint = if (score == null) Color.White else Color(0xFFFFD76A)
+        )
+    }
+    if (open) ComicRatingDialog(title = title, rating = score, onChoose = {
+        viewModel.rateComic(folderUri, it)
+        open = false
+    }, onDismiss = { open = false })
 }

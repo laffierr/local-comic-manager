@@ -21,9 +21,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.comiclibrary.domain.model.Comic
+import com.example.comiclibrary.domain.model.LocalComic
+import com.example.comiclibrary.util.RootFolderScanner
+import androidx.compose.runtime.key
+import com.example.comiclibrary.ui.component.ComicCoverCard
+import java.util.Locale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -47,7 +57,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -68,46 +77,53 @@ import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.comiclibrary.ui.component.ConfirmDeleteDialog
 import com.example.comiclibrary.ui.component.EmptyStateView
-import com.example.comiclibrary.ui.component.TagManageDialog
 import com.example.comiclibrary.ui.component.TagSearchBar
+
+private const val UNREGISTERED_UNCATEGORIZED_ID = -1L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalComicsScreen(
     onClick: (Long) -> Unit,
+    onReadComic: (Long, String) -> Unit,
+    onEditComicTags: (String) -> Unit,
     onNavigateToTags: () -> Unit = {},
     onThemeSettings: () -> Unit = {},
     viewModel: LocalComicsViewModel = hiltViewModel()
 ) {
     val localComics by viewModel.localComics.collectAsStateWithLifecycle()
-    val filteredGroupedComics by viewModel.filteredGroupedComics.collectAsStateWithLifecycle()
-    val groupedComics = filteredGroupedComics
+    val alphabeticalGroups by viewModel.groupedComics.collectAsStateWithLifecycle()
+    val summaries by viewModel.authorSummaries.collectAsStateWithLifecycle()
+    val filteredWorks by viewModel.filteredWorks.collectAsStateWithLifecycle()
+    val band by viewModel.ratingBand.collectAsStateWithLifecycle()
+    val order by viewModel.comicOrder.collectAsStateWithLifecycle()
+    var sortAuthorsByRating by rememberSaveable { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf(FilterMode.Tags) }
+    val groupedComics = remember(alphabeticalGroups, sortAuthorsByRating, summaries) {
+        if (!sortAuthorsByRating) alphabeticalGroups
+        else listOf(LocalComicsViewModel.LetterGroup("", alphabeticalGroups.flatMap { it.items }
+            .sortedByDescending { summaries[it.id]?.average ?: -1.0 }))
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val authorImport by viewModel.authorImport.collectAsStateWithLifecycle()
-    val isZipImport by viewModel.isZipImport.collectAsStateWithLifecycle()
     val rootFolderName by viewModel.rootFolderName.collectAsStateWithLifecycle()
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
-    val tagOperation by viewModel.tagOperation.collectAsStateWithLifecycle()
     val selectedTagIds by viewModel.selectedTagIds.collectAsStateWithLifecycle()
+    val isFiltering = band != null || selectedTagIds.isNotEmpty()
     val tagComicCounts by viewModel.tagComicCounts.collectAsStateWithLifecycle()
     var scrollToLetter by remember { mutableStateOf<String?>(null) }
+    // 删除作者时列表会临时切换为进度界面，滚动状态需保留在分支之外。
+    val listState = rememberLazyListState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val authorFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.previewAuthorImport(uri)
     }
-    val zipFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) viewModel.previewZipImport(uri)
-    }
-    val zipFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.onAddZip(uri)
-    }
 
     authorImport?.let { state ->
         AuthorImportDialog(state, viewModel::executeAuthorImport, viewModel::stopAuthorImport,
-            viewModel::dismissAuthorImport, isZipImport)
+            viewModel::dismissAuthorImport, viewModel::chooseAuthorTableAssignment)
     }
 
     // SAF 文件夹选择器（首次设置用）
@@ -145,14 +161,6 @@ fun LocalComicsScreen(
         }
     }
 
-    // 添加单本漫画选择器
-    val singleComicPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            viewModel.onAddSingleComic(uri)
-        }
-    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         uiState.snackbarMessage?.let { msg ->
@@ -240,41 +248,20 @@ fun LocalComicsScreen(
                         expanded = uiState.showAddMenu,
                         onDismissRequest = { viewModel.dismissAddMenu() }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("添加合集") },
-                            onClick = { viewModel.showCreateCollectionDialog() },
-                            leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null) }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("添加单本漫画") },
+                        if (viewModel.hasSavedAuthorTable()) DropdownMenuItem(
+                            text = { Text("用已保存的作者清单刷新") },
+                            enabled = !uiState.isScanning,
                             onClick = {
                                 viewModel.dismissAddMenu()
-                                singleComicPicker.launch(null)
-                            },
-                            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) }
+                                viewModel.previewSavedAuthorTable()
+                            }
                         )
                         DropdownMenuItem(
-                            text = { Text("导入作者清单") },
+                            text = { Text(if (viewModel.hasSavedAuthorTable()) "更新作者清单" else "导入作者清单") },
                             enabled = !uiState.isScanning,
                             onClick = {
                                 viewModel.dismissAddMenu()
                                 authorFilePicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("添加 ZIP（直接阅读）") },
-                            enabled = !uiState.isScanning,
-                            onClick = {
-                                viewModel.dismissAddMenu()
-                                zipFilePicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("ZIP 按作者解压导入") },
-                            enabled = !uiState.isScanning,
-                            onClick = {
-                                viewModel.dismissAddMenu()
-                                zipFolderPicker.launch(null)
                             }
                         )
                     }
@@ -282,16 +269,31 @@ fun LocalComicsScreen(
             }
         ) { innerPadding ->
             Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                // 标签搜索栏
-                TagSearchBar(
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LibraryFilterMenu(mode, onSelect = {
+                        if (mode != it) viewModel.selectRatingBand(null)
+                        mode = it
+                    })
+                    if (isFiltering) ComicOrderControl(order, viewModel::setComicOrder)
+                    else TextButton(onClick = { sortAuthorsByRating = !sortAuthorsByRating }) {
+                        Text(if (sortAuthorsByRating) "作者按均分" else "作者按名称")
+                    }
+                }
+                when (mode) {
+                    FilterMode.Authors -> AuthorSearch(
+                        localComics, onClick, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                    FilterMode.Ratings -> RatingFilterMenu(band, viewModel::selectRatingBand)
+                    FilterMode.Tags -> TagSearchBar(
                     allTags = allTags,
                     tagComicCounts = tagComicCounts,
                     selectedTagIds = selectedTagIds,
                     onTagToggled = { viewModel.toggleTagFilter(it) },
                     onClearSelection = { viewModel.clearTagFilter() },
-                    onManageTags = { viewModel.showTagManageDialog() },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                    onManageTags = onNavigateToTags,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
 
                 if (uiState.isScanning) {
                     Column(
@@ -303,14 +305,38 @@ fun LocalComicsScreen(
                         Spacer(Modifier.height(16.dp))
                         Text(uiState.scanProgress, style = MaterialTheme.typography.bodyMedium)
                     }
+                } else if (isFiltering) {
+                    if (filteredWorks.isEmpty()) {
+                        EmptyStateView(Icons.Filled.Folder, "没有符合条件的漫画", "可以修改或清除筛选")
+                    } else {
+                        val tagNames = remember(allTags) { allTags.associate { it.id to it.name } }
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(120.dp),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 88.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredWorks, key = { it.comic.id }) { work ->
+                                val comic = work.comic
+                                ComicCoverCard(
+                                    Comic(comic.id, comic.name, comic.folderUri, comic.coverUri,
+                                        comic.pageCount, 0, null, false),
+                                    onClick = { onReadComic(comic.localComicId, comic.folderUri) },
+                                    tags = work.tagIds.mapNotNull(tagNames::get).sorted(),
+                                    rating = comic.rating,
+                                    onEditTags = { onEditComicTags(comic.folderUri) }
+                                )
+                            }
+                        }
+                    }
                 } else if (localComics.isEmpty()) {
                     EmptyStateView(
                         icon = Icons.Filled.Folder,
                         title = "还没有合集",
-                        subtitle = "在根文件夹中放入漫画文件夹后点击刷新，或点击 + 添加"
+                        subtitle = "在根文件夹中放入漫画文件夹或 ZIP，然后点击刷新"
                     )
                 } else {
-                    val listState = rememberLazyListState()
                     val letters = groupedComics.map { it.letter }
 
                     // 响应字母索引点击
@@ -319,7 +345,7 @@ fun LocalComicsScreen(
                             var lazyIndex = 0
                             for (group in groupedComics) {
                                 if (group.letter == letter) break
-                                lazyIndex += 1 + group.items.size
+                                lazyIndex += (if (group.letter.isEmpty()) 0 else 1) + group.items.size
                             }
                             listState.scrollToItem(lazyIndex)
                             scrollToLetter = null
@@ -329,7 +355,7 @@ fun LocalComicsScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                         groupedComics.forEach { group ->
-                            item(key = "header_${group.letter}") {
+                            if (group.letter.isNotEmpty()) item(key = "header_${group.letter}") {
                                 Text(
                                     text = group.letter,
                                     modifier = Modifier
@@ -345,8 +371,13 @@ fun LocalComicsScreen(
                                 ListItem(
                                     headlineContent = { Text(item.name) },
                                     supportingContent = {
-                                        if (item.description.isNotBlank()) {
-                                            Text(text = item.description, maxLines = 2)
+                                        Column {
+                                            if (item.description.isNotBlank()) Text(item.description, maxLines = 2)
+                                            val summary = summaries[item.id]
+                                            val average = summary?.average
+                                            Text(if (average == null) "暂无评分" else
+                                                "均分 ${String.format(Locale.getDefault(), "%.1f", average)} / 10")
+                                            summary?.topTags?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · ")) }
                                         }
                                     },
                                     leadingContent = {
@@ -443,135 +474,25 @@ fun LocalComicsScreen(
             }
         }
 
-        // Delete confirm
-        uiState.deleteConfirmId?.let {
-            ConfirmDeleteDialog(
-                title = "删除合集",
-                message = "确定要删除这个合集吗？\n文件夹本身不会被删除。",
-                onConfirm = { viewModel.confirmDelete() },
-                onDismiss = { viewModel.cancelDelete() }
-            )
-        }
-
-        // 创建新合集对话框
-        if (uiState.showCreateCollectionDialog) {
-            var newCollectionName by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissCreateCollectionDialog() },
-                title = { Text("创建新合集") },
-                text = {
-                    OutlinedTextField(
-                        value = newCollectionName,
-                        onValueChange = { newCollectionName = it },
-                        label = { Text("合集名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = { viewModel.createCollection(newCollectionName) },
-                        enabled = newCollectionName.isNotBlank()
-                    ) { Text("创建") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissCreateCollectionDialog() }) { Text("取消") }
-                }
-            )
-        }
-
-        // 添加单本漫画 - 选择目标合集对话框
-        if (uiState.showAddToCollectionDialog) {
-            val targets = localComics.filter { it.sourceType != "UNCATEGORIZED" }
-            var selectedId by remember { mutableStateOf<Long?>(null) }
-            var showCreateNew by remember { mutableStateOf(false) }
-            var newName by remember { mutableStateOf("") }
-
-            if (showCreateNew) {
-                AlertDialog(
-                    onDismissRequest = { showCreateNew = false },
-                    title = { Text("新建合集并添加") },
-                    text = {
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            label = { Text("合集名称") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                if (newName.isNotBlank()) {
-                                    viewModel.createCollection(newName)
-                                    viewModel.dismissAddToCollectionDialog()
-                                    showCreateNew = false
-                                }
-                            },
-                            enabled = newName.isNotBlank()
-                        ) { Text("创建") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showCreateNew = false }) { Text("返回") }
-                    }
-                )
-            } else {
-                AlertDialog(
-                    onDismissRequest = { viewModel.dismissAddToCollectionDialog() },
-                    title = { Text("选择目标合集") },
-                    text = {
-                        if (targets.isEmpty()) {
-                            Text("没有可用的合集，请先创建合集再添加漫画")
-                        } else {
-                            LazyColumn(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-                                item(key = "create_new") {
-                                    TextButton(onClick = { showCreateNew = true }) {
-                                        Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("新建合集并添加", color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                                items(targets, key = { it.id }) { collection ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .clickable { selectedId = collection.id },
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = selectedId == collection.id,
-                                            onClick = { selectedId = collection.id }
-                                        )
-                                        Text(collection.name, modifier = Modifier.padding(start = 8.dp))
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = { selectedId?.let { viewModel.addComicToCollection(it) } },
-                            enabled = selectedId != null
-                        ) { Text("添加") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { viewModel.dismissAddToCollectionDialog() }) { Text("取消") }
-                    }
+        uiState.deleteConfirmId?.let { sourceId ->
+            val author = localComics.find { it.id == sourceId }
+            if (author != null) key(sourceId) {
+                val uncategorized = localComics.firstOrNull { it.sourceType == "UNCATEGORIZED" }
+                    ?: LocalComic(UNREGISTERED_UNCATEGORIZED_ID, RootFolderScanner.UNCATEGORIZED_NAME,
+                        "", "", "UNCATEGORIZED", 0)
+                val targets = listOf(uncategorized) + localComics.filter { it.id != sourceId && it.sourceType == "COLLECTION" }
+                MoveComicsPanel(
+                    state = MovePanelState(total = uiState.deleteComicNames.size, names = uiState.deleteComicNames),
+                    sourceName = author.name,
+                    collections = targets,
+                    initialDestinationId = uncategorized.id,
+                    deleteSourceAfterMove = true,
+                    onMove = { destination -> viewModel.confirmDelete(destination.takeUnless { it == uncategorized.id }) },
+                    onDismiss = viewModel::cancelDelete
                 )
             }
         }
 
-        // 标签管理对话框
-        if (uiState.showTagManageDialog) {
-            TagManageDialog(
-                tags = allTags,
-                operation = tagOperation,
-                onRenameTag = viewModel::renameTag,
-                onCreateTag = { viewModel.createTag(it) },
-                onDeleteTag = { viewModel.deleteTag(it) },
-                onDismiss = { viewModel.dismissTagManageDialog() }
-            )
-        }
     }
 }
 

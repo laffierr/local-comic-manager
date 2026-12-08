@@ -43,6 +43,8 @@ class RootFolderScanner @Inject constructor(
     suspend fun scanAndSync(rootUri: Uri, onProgress: (String) -> Unit = {}, quick: Boolean = true): ScanResult =
         withContext(Dispatchers.IO) { scanMutex.withLock { scanRoot(rootUri, onProgress, quick) } }
 
+    suspend fun <T> withStableIndex(action: suspend () -> T): T = scanMutex.withLock { action() }
+
     private suspend fun scanRoot(rootUri: Uri, onProgress: (String) -> Unit, quick: Boolean): ScanResult {
         imageEnumerator.invalidateCache()
         onProgress("正在读取根文件夹…")
@@ -127,7 +129,8 @@ class RootFolderScanner @Inject constructor(
         val sourceType = if (entry.name == UNCATEGORIZED_NAME) "UNCATEGORIZED" else "COLLECTION"
         val old = localComicDao.findByFolderUri(uri) ?: localComicDao.findByName(entry.name)
         if (old != null) {
-            val updated = old.copy(name = entry.name, folderUri = uri, sourceType = sourceType)
+            val displayName = old.name.takeIf { authorDirectoryName(it) == entry.name } ?: entry.name
+            val updated = old.copy(name = displayName, folderUri = uri, sourceType = sourceType)
             if (updated != old) localComicDao.update(updated)
             return updated
         }
@@ -179,31 +182,34 @@ class RootFolderScanner @Inject constructor(
 
     /** 只补未生成的封面；四路并发，合并写入，避免每次打开重扫所有漫画。 */
     suspend fun hydrateCollectionMetadata(collectionId: Long) = withContext(Dispatchers.IO) {
+        hydrateMetadata(collectionId)
+    }
+
+    suspend fun hydrateLibraryMetadata() = withContext(Dispatchers.IO) {
+        hydrateMetadata(null)
+    }
+
+    private suspend fun hydrateMetadata(collectionId: Long?) {
         hydrationMutex.withLock {
-            val missing = subfolderDao.getUnhydrated(collectionId)
+            val missing = if (collectionId == null) subfolderDao.getAllUnhydrated()
+                else subfolderDao.getUnhydrated(collectionId)
             if (missing.isEmpty()) return@withLock
             val root = settingsManager.rootFolderUri.first()?.let(Uri::parse) ?: return@withLock
-            val pendingCovers = mutableMapOf<String, String>()
             for (batch in missing.chunked(4)) {
-                val covers = coroutineScope {
+                val metadata = coroutineScope {
                     batch.map { entity -> async {
                         try {
-                            imageEnumerator.cover(imageEnumerator.listImages(Uri.parse(entity.folderUri), root, sort = false))
-                                ?.let { entity.folderUri to it.uri.toString() }
+                            val images = imageEnumerator.listImages(Uri.parse(entity.folderUri), root, sort = false)
+                            imageEnumerator.cover(images)?.let { Triple(entity.folderUri, it.uri.toString(), images.size) }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             android.util.Log.w("RootFolderScanner", "无法加载漫画封面：${entity.name}", e)
                             null
                         }
-                    } }.awaitAll().filterNotNull().toMap()
+                    } }.awaitAll().filterNotNull()
                 }
-                pendingCovers.putAll(covers)
-                if (pendingCovers.size >= 16) {
-                    subfolderDao.hydrateCovers(pendingCovers)
-                    pendingCovers.clear()
-                }
+                subfolderDao.hydratePageMetadata(metadata)
             }
-            if (pendingCovers.isNotEmpty()) subfolderDao.hydrateCovers(pendingCovers)
         }
     }
 }

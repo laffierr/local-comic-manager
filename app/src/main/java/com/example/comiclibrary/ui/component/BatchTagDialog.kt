@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.comiclibrary.data.local.entity.TagEntity
+import com.example.comiclibrary.ui.tags.TagNameSearch
 
 @Composable
 fun BatchTagDialog(
@@ -18,7 +19,8 @@ fun BatchTagDialog(
 ) {
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var query by remember { mutableStateOf("") }
-    val filtered = remember(tags, query) { tags.filter { it.name.contains(query.trim(), ignoreCase = true) } }
+    val index = remember(tags) { TagNameSearch(tags) }
+    val filtered = remember(index, query) { index.filter(query) }
     val validSelection = selected.intersect(tags.map { it.id }.toSet())
     AlertDialog(
         onDismissRequest = { if (!operation.isBusy) onDismiss() },

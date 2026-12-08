@@ -14,6 +14,8 @@ import com.example.comiclibrary.data.local.entity.SubfolderTagCrossRef
 import com.example.comiclibrary.data.local.entity.TagEntity
 import kotlinx.coroutines.flow.Flow
 
+data class TagUsage(val tagId: Long, val comicCount: Int)
+
 @Dao
 interface TagDao {
 
@@ -222,6 +224,14 @@ interface TagDao {
         """
     )
     fun observeTagsForSubfolder(folderUri: String): Flow<List<TagEntity>>
+
+    @Query("""
+        SELECT st.tagId, COUNT(DISTINCT s.folderUri) AS comicCount
+        FROM subfolders s
+        JOIN subfolder_tag_cross_ref st ON st.folderUri = s.folderUri
+        GROUP BY st.tagId
+    """)
+    fun observeSubfolderTagUsage(): Flow<List<TagUsage>>
 
     /** 获取所有子漫画的标签映射：folderUri → tagId 列表 */
     @Query("SELECT folderUri, tagId FROM subfolder_tag_cross_ref")

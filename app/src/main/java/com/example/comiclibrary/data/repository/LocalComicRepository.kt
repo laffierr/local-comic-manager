@@ -17,7 +17,9 @@ interface LocalComicRepository {
     suspend fun count(): Int
     fun observeSubfolders(localComicId: Long): Flow<List<ScannedSubfolder>>
     suspend fun refreshSubfolders(localComicId: Long, folderUri: String)
-    suspend fun relocateSubfolder(sourceUri: String, targetId: Long, name: String, newUri: String)
+    suspend fun relocateSubfolder(sourceUri: String, targetId: Long, name: String, newUri: String, manuallyAssigned: Boolean? = null)
+    fun observeRating(uri: String): Flow<Int?>
+    suspend fun setRating(uri: String, rating: Int?)
     suspend fun deleteSubfolderByUri(folderUri: String)
     suspend fun insertSubfolder(localComicId: Long, name: String, folderUri: String, coverUri: String?, pageCount: Int)
 }

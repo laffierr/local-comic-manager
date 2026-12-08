@@ -13,6 +13,7 @@ import com.example.comiclibrary.ui.localcomics.LocalComicsScreen
 import com.example.comiclibrary.ui.reader.ReaderScreen
 import com.example.comiclibrary.ui.tagcomics.TagComicsScreen
 import com.example.comiclibrary.ui.tags.TagScreen
+import com.example.comiclibrary.ui.tags.LocalComicTagsScreen
 
 @Composable
 fun AppNavGraph(
@@ -30,9 +31,13 @@ fun AppNavGraph(
                 onClick = { localComicId ->
                     navController.navigate(Screen.LocalComicDetail.createRoute(localComicId))
                 },
-                onNavigateToTags = {
-                    navController.navigate(Screen.Tags.route)
+                onReadComic = { authorId, folderUri ->
+                    navController.navigate(Screen.LocalReader.createRoute(authorId, folderUri))
                 },
+                onNavigateToTags = {
+                    navController.navigate(Screen.LocalTagLibrary.route)
+                },
+                onEditComicTags = { folderUri -> navController.navigate(Screen.LocalComicTags.createRoute(folderUri)) },
                 onThemeSettings = onThemeSettings
             )
         }
@@ -44,7 +49,8 @@ fun AppNavGraph(
             val localComicId = backStackEntry.arguments?.getLong("localComicId") ?: return@composable
             LocalComicDetailScreen(
                 onBack = { navController.popBackStack() },
-                onSubfolderClick = { folderUri, title ->
+                onEditTags = { folderUri -> navController.navigate(Screen.LocalComicTags.createRoute(folderUri)) },
+                onSubfolderClick = { folderUri, _ ->
                     navController.navigate(Screen.LocalReader.createRoute(localComicId, folderUri))
                 }
             )
@@ -84,8 +90,16 @@ fun AppNavGraph(
             )
         ) {
             ReaderScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onEditTags = { folderUri -> navController.navigate(Screen.LocalComicTags.createRoute(folderUri)) }
             )
+        }
+
+        composable(
+            route = Screen.LocalComicTags.route,
+            arguments = listOf(navArgument("folderUri") { type = NavType.StringType })
+        ) {
+            LocalComicTagsScreen(onBack = { navController.popBackStack() })
         }
 
         composable(
@@ -102,6 +116,10 @@ fun AppNavGraph(
                     navController.navigate(Screen.ComicDetail.createRoute(comicId))
                 }
             )
+        }
+
+        composable(Screen.LocalTagLibrary.route) {
+            LocalComicTagsScreen(onBack = { navController.popBackStack() })
         }
 
         composable(Screen.Tags.route) {

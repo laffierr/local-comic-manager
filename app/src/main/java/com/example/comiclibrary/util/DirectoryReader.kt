@@ -20,7 +20,19 @@ data class DirectoryEntry(val uri: Uri, val name: String, val mimeType: String) 
 /** 一次查询取得文件名、类型和 URI，避免对每个文件重复发起 IPC。 */
 @Singleton
 class DirectoryReader @Inject constructor(@ApplicationContext private val context: Context) {
-    fun list(uri: Uri, rootTreeUri: Uri? = null): List<DirectoryEntry> {
+    fun describe(uri: Uri): DirectoryEntry? {
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        return context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val name = cursor.getString(cursor.getColumnIndexOrThrow(projection[0])) ?: return@use null
+            DirectoryEntry(uri, name, cursor.getString(cursor.getColumnIndexOrThrow(projection[1])).orEmpty())
+        }
+    }
+
+    fun list(uri: Uri, rootTreeUri: Uri? = null, requireComplete: Boolean = false): List<DirectoryEntry> {
         try {
             val tree = rootTreeUri ?: treeUri(uri)
             val documentId = if (DocumentsContract.isDocumentUri(context, uri))
@@ -29,20 +41,30 @@ class DirectoryReader @Inject constructor(@ApplicationContext private val contex
             val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
             context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                if (requireComplete && (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    !cursor.extras.getString(DocumentsContract.EXTRA_ERROR).isNullOrEmpty())) {
+                    throw IOException("文件夹内容尚未完整加载")
+                }
                 val idIndex = cursor.getColumnIndexOrThrow(projection[0])
                 val nameIndex = cursor.getColumnIndexOrThrow(projection[1])
                 val mimeIndex = cursor.getColumnIndexOrThrow(projection[2])
                 val entries = ArrayList<DirectoryEntry>(cursor.count)
                 while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameIndex) ?: continue
+                    val name = cursor.getString(nameIndex)
+                    if (name == null) {
+                        if (requireComplete) throw IOException("无法确认目录中的文件名")
+                        continue
+                    }
                     val childUri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idIndex))
                     entries.add(DirectoryEntry(childUri, name, cursor.getString(mimeIndex) ?: ""))
                 }
                 return entries
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (requireComplete) throw IOException("无法确认文件夹内容，请重试或重新授权", error)
             // 某些 provider 不支持 children 查询，保留目录树遍历回退。
         }
+        if (requireComplete) throw IOException("无法确认文件夹内容，请重试或重新授权")
         val folder = resolveDirectory(uri, rootTreeUri) ?: throw IOException("无法访问文件夹，请重新授权")
         if (!folder.exists() || !folder.canRead()) throw IOException("文件夹不存在或读取权限失效")
         return folder.listFiles().mapNotNull { child ->

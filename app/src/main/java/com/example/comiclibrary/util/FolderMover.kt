@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.FileNotFoundException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,7 +51,10 @@ class FolderMover @Inject constructor(
         return directoryReader.list(parentUri).none { it.uri == sourceUri }
     }
 
-    fun moveFolderDetailed(sourceUri: Uri, targetParentUri: Uri, expectedName: String? = null): Result? {
+    fun moveFolderDetailed(
+        sourceUri: Uri, targetParentUri: Uri, expectedName: String? = null, sourceParentUri: Uri? = null
+    ): Result? {
+        if (expectedName != null) return moveNamedComic(sourceUri, targetParentUri, expectedName, sourceParentUri)
         val resolver = context.contentResolver
 
         // 兼容两种 URI：优先 tree URI，失败则尝试 single URI
@@ -68,49 +72,72 @@ class FolderMover @Inject constructor(
             ?: return null
 
         // 检查目标中是否有同名文件夹，有则自动重命名
-        val resolvedName = if (expectedName == null) {
-            resolveDuplicateName(folderName, targetDoc.uri)
-        } else {
-            check(folderName == expectedName) { "源文件夹名称已变化，请重新预览" }
-            check(imageEnumerator.listImages(sourceDoc.uri).isNotEmpty()) { "源漫画里没有图片" }
-            check(directoryReader.list(targetDoc.uri).none { it.name.equals(folderName, ignoreCase = true) }) {
-                "目标已存在同名项目"
-            }
-            folderName
-        }
+        val resolvedName = resolveDuplicateName(folderName, targetDoc.uri)
 
         // 方案 A：DocumentsContract.moveDocument（元数据操作，秒级完成）
-        val sourceDocId = sourceId
-        val parentDocId = sourceDocId.substringBeforeLast("/", "")
-        if (parentDocId.isNotEmpty() && resolvedName == folderName) {
-            try {
-                val sourceParentUri = DocumentsContract.buildDocumentUriUsingTree(
-                    sourceDoc.uri, parentDocId
-                )
-                val movedUri = DocumentsContract.moveDocument(
-                    resolver, sourceDoc.uri, sourceParentUri, targetDoc.uri
-                )
-                if (movedUri != null) {
-                    return Result(runCatching { DocumentFile.fromSingleUri(context, movedUri)?.name }.getOrNull() ?: resolvedName, DocumentsContract.buildDocumentUriUsingTree(targetDoc.uri, DocumentsContract.getDocumentId(movedUri)))
-                }
-            } catch (_: UnsupportedOperationException) {
-                // Provider 不支持，回退到方案 B
-            } catch (_: IllegalArgumentException) {
-                // URI 格式问题，回退
-            } catch (_: SecurityException) {
-                // 权限不足，回退
+        val sourceParent = parentOf(sourceDoc.uri)
+        if (resolvedName == folderName) {
+            tryProviderMove(sourceDoc.uri, targetDoc.uri, folderName, sourceParent)?.let { moved ->
+                val actualName = runCatching { directoryReader.describe(moved.uri)?.name }.getOrNull()
+                return moved.copy(name = actualName ?: moved.name)
             }
         }
 
         // 方案 B：逐文件复制 + 删除（兼容路径）
         return if (sourceDoc.isFile) moveZipByCopy(targetDoc, sourceDoc, resolvedName, resolver)
-            else moveFolderByCopy(targetDoc, sourceDoc, resolvedName, resolver, expectedName != null)
+            else moveFolderByCopy(targetDoc, sourceDoc, resolvedName, resolver, requireExactName = false)
     }
 
-    private fun moveZipByCopy(target: DocumentFile, source: DocumentFile, name: String, resolver: ContentResolver): Result {
+    private fun moveNamedComic(source: Uri, target: Uri, name: String, sourceParent: Uri?): Result? {
+        val resolver = context.contentResolver
+        val entry = directoryReader.describe(source) ?: return null
+        check(entry.name == name && (entry.isDirectory || entry.isZip)) { "源漫画名称或类型已变化，请重新预览" }
+        val sourceId = DocumentsContract.getDocumentId(source)
+        val targetId = DocumentsContract.getDocumentId(target)
+        require(source.authority != target.authority ||
+            (sourceId != targetId && !targetId.startsWith("$sourceId/"))) { "不能移到自身或子文件夹" }
+        if (entry.isDirectory) {
+            check(directoryReader.list(source).any { it.isImage }) { "源漫画里没有图片" }
+        }
+        tryProviderMove(source, target, name, sourceParent ?: parentOf(source))?.let { return it }
+
+        val sourceDoc = DocumentFile.fromSingleUri(context, source) ?: return null
+        val targetDoc = directoryReader.resolveDirectory(target) ?: return null
+        return if (entry.isZip) moveZipByCopy(targetDoc, sourceDoc, name, resolver, requireExactName = true)
+        else moveFolderByCopy(targetDoc, sourceDoc, name, resolver, requireExactName = true)
+    }
+
+    private fun parentOf(uri: Uri): Uri? {
+        val parentId = DocumentsContract.getDocumentId(uri).substringBeforeLast('/', "")
+        return parentId.takeIf { it.isNotEmpty() }?.let { DocumentsContract.buildDocumentUriUsingTree(uri, it) }
+    }
+
+    private fun tryProviderMove(source: Uri, target: Uri, name: String, parent: Uri?): Result? {
+        if (parent == null || source.authority != target.authority) return null
+        val resolver = context.contentResolver
+        val moved = try {
+            DocumentsContract.moveDocument(resolver, source, parent, target)
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: FileNotFoundException) {
+            null
+        } ?: return null
+        val destination = DocumentsContract.buildDocumentUriUsingTree(target, DocumentsContract.getDocumentId(moved))
+        return Result(name, destination)
+    }
+
+    private fun moveZipByCopy(
+        target: DocumentFile, source: DocumentFile, name: String, resolver: ContentResolver,
+        requireExactName: Boolean = false
+    ): Result {
         require(source.name?.endsWith(".zip", true) == true) { "只支持移动漫画文件夹或 ZIP" }
         val destination = target.createFile("application/zip", name) ?: error("无法创建目标 ZIP")
         try {
+            if (requireExactName) check(destination.name == name) { "目标 ZIP 名称发生冲突" }
             resolver.openInputStream(source.uri)?.use { input ->
                 resolver.openOutputStream(destination.uri)?.use { output -> input.copyTo(output, 64 * 1024) }
                     ?: error("无法写入目标 ZIP")

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -199,6 +200,27 @@ class ReaderViewModel @Inject constructor(
 
     fun toggleOverlay() {
         _uiState.update { it.copy(showOverlay = !it.showOverlay) }
+    }
+
+    private val _ratingError = MutableStateFlow<String?>(null)
+    val ratingError = _ratingError.asStateFlow()
+
+    fun observeRating(folderUri: String): Flow<Int?> = localComicRepository.observeRating(folderUri)
+
+    fun rateComic(folderUri: String, score: Int?) {
+        viewModelScope.launch {
+            try {
+                localComicRepository.setRating(folderUri, score)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ratingError.value = e.message ?: "无法保存评分，请重试"
+            }
+        }
+    }
+
+    fun dismissRatingError() {
+        _ratingError.value = null
     }
 
     // ---- 合集导航：下一本 / 上一本 ----

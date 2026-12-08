@@ -18,6 +18,10 @@ sealed class Screen(val route: String) {
             return "local-reader/$localComicId/$encoded"
         }
     }
+    object LocalComicTags : Screen("local-comic-tags/{folderUri}") {
+        fun createRoute(folderUri: String) = "local-comic-tags/${android.net.Uri.encode(folderUri)}"
+    }
+    object LocalTagLibrary : Screen("local-tag-library")
     object Tags : Screen("tags")
     object TagComics : Screen("tag-comics/{tagId}/{tagName}") {
         fun createRoute(tagId: Long?, tagName: String): String {

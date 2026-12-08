@@ -22,7 +22,10 @@ class ComicRelocator @Inject constructor(
     private val unsaved = mutableMapOf<String, JSONObject>()
     private val mutex = Mutex()
 
-    suspend fun move(source: String, target: LocalComic, expectedName: String? = null) {
+    suspend fun move(
+        source: String, target: LocalComic, expectedName: String? = null, manuallyAssigned: Boolean? = null,
+        sourceParent: Uri? = null
+    ) {
         mutex.withLock {
             val saved = unsaved[source] ?: journal.getString(source, null)?.let { JSONObject(it) }
             if (saved != null) {
@@ -36,6 +39,7 @@ class ComicRelocator @Inject constructor(
             var result = saved?.takeIf { it.has("uri") }?.let {
                 FolderMover.Result(it.getString("name"), Uri.parse(it.getString("uri")), it.getBoolean("sourceDeleted"))
             }
+            val isRecovering = result != null
             if (result == null) {
                 if (strictName != null) {
                     check(directoryReader.list(targetUri).none { it.name.equals(strictName, ignoreCase = true) }) {
@@ -43,15 +47,17 @@ class ComicRelocator @Inject constructor(
                     }
                     save(source, moveRecord(target, strictName))
                 }
-                result = folderMover.moveFolderDetailed(sourceUri, targetUri, strictName)
+                result = folderMover.moveFolderDetailed(sourceUri, targetUri, strictName, sourceParent)
                     ?: error("移动失败，请检查文件夹权限和可用空间")
                 save(source, moveRecord(target, strictName, result))
             }
             val destination = result.uri
             if (strictName != null || !result.sourceDeleted) {
-                check(directoryReader.list(targetUri).any {
-                    (it.isDirectory || it.isZip) && it.uri == destination && (strictName == null || it.name == strictName)
-                }) {
+                val entry = if (isRecovering || strictName == null)
+                    directoryReader.list(targetUri).firstOrNull { it.uri == destination }
+                else directoryReader.describe(destination)
+                check(entry != null && (entry.isDirectory || entry.isZip) &&
+                    (strictName == null || entry.name == strictName)) {
                     "无法确认目标文件夹，请检查后重试"
                 }
             }
@@ -62,7 +68,7 @@ class ComicRelocator @Inject constructor(
                 save(source, moveRecord(target, strictName, result))
             }
             val comicName = if (result.name.endsWith(".zip", true)) result.name.dropLast(4) else result.name
-            repository.relocateSubfolder(source, target.id, comicName, result.uri.toString())
+            repository.relocateSubfolder(source, target.id, comicName, result.uri.toString(), manuallyAssigned)
             check(journal.edit().remove(source).commit()) { "无法清除移动恢复记录，请重试" }
             unsaved.remove(source)
         }

@@ -5,7 +5,14 @@ import com.example.comiclibrary.data.local.entity.SubfolderEntity
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class ScannedSubfolder(val name: String, val uri: Uri, val coverUri: String?, val pageCount: Int)
+data class ScannedSubfolder(
+    val name: String,
+    val uri: Uri,
+    val coverUri: String?,
+    val pageCount: Int,
+    val rating: Int? = null,
+    val manuallyAssigned: Boolean = false
+)
 
 @Singleton
 class SubfolderScanner @Inject constructor(private val imageEnumerator: ImageEnumerator) {
@@ -15,7 +22,7 @@ class SubfolderScanner @Inject constructor(private val imageEnumerator: ImageEnu
         return imageEnumerator.listChildren(parentUri)
         .filter { it.isDirectory || it.isZip }.mapNotNull { dir ->
             val existing = byUri[dir.uri.toString()]
-            if (existing != null && !existing.coverUri.isNullOrBlank() && !dir.isZip) {
+            if (existing != null && !existing.coverUri.isNullOrBlank() && existing.pageCount > 0 && !dir.isZip) {
                 return@mapNotNull ScannedSubfolder(dir.comicName, dir.uri, existing.coverUri, existing.pageCount)
             }
             val images = try { imageEnumerator.listImages(dir.uri, sort = false) }

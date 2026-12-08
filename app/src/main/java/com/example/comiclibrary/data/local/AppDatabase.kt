@@ -24,7 +24,7 @@ import com.example.comiclibrary.data.local.entity.TagEntity
         LocalComicTagCrossRef::class,
         SubfolderTagCrossRef::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -58,6 +58,8 @@ interface LocalComicTagRepository {
     /** 获取某子漫画的所有标签 */
     fun observeTagsForSubfolder(folderUri: String): Flow<List<TagEntity>>
 
+    fun observeSubfolderTagUsage(): Flow<Map<Long, Int>>
+
     /** 所有 subfolder-tag 配对，用于构建 folderUri → tagIds 映射 */
     fun observeAllSubfolderTagPairs(): Flow<List<SubfolderTagCrossRef>>
 }

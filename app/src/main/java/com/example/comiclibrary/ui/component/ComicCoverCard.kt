@@ -51,7 +51,10 @@ fun ComicCoverCard(
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
-    tags: List<String> = emptyList()
+    tags: List<String> = emptyList(),
+    rating: Int? = null,
+    onRatingClick: (() -> Unit)? = null,
+    onEditTags: (() -> Unit)? = null
 ) {
     val coverUri = remember(comic.coverUri) { comic.coverUri?.let { Uri.parse(it) } }
     val titleGradient = remember {
@@ -154,6 +157,16 @@ fun ComicCoverCard(
                 )
             }
         }
-        if (tags.isNotEmpty()) ComicTagStrip(comic.title, tags)
+        if (rating != null || onRatingClick != null) {
+            Text(
+                text = rating?.let { "★ $it / 10" } ?: "评分",
+                modifier = Modifier.fillMaxWidth().then(
+                    if (onRatingClick == null) Modifier else Modifier.clickable(onClick = onRatingClick)
+                ).padding(horizontal = 8.dp, vertical = 6.dp),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+        if (tags.isNotEmpty() || onEditTags != null) ComicTagStrip(comic.title, tags, onEditTags)
     }
 }

@@ -7,6 +7,10 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.comiclibrary.data.local.entity.TagEntity
+import com.example.comiclibrary.data.local.dao.SubfolderDao
+import com.example.comiclibrary.util.ComicRelocator
+import com.example.comiclibrary.util.DirectoryReader
+import com.example.comiclibrary.util.DirectoryEntry
 import com.example.comiclibrary.data.repository.LocalComicRepository
 import com.example.comiclibrary.data.repository.LocalComicTagRepository
 import com.example.comiclibrary.domain.model.LocalComic
@@ -15,9 +19,8 @@ import com.example.comiclibrary.util.FolderMover
 import com.example.comiclibrary.util.NaturalSort
 import com.example.comiclibrary.util.RootFolderScanner
 import com.example.comiclibrary.util.SettingsManager
-import com.example.comiclibrary.ui.component.TagOperationState
-import com.example.comiclibrary.ui.component.tagErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +49,9 @@ class LocalComicsViewModel @Inject constructor(
     private val folderMover: FolderMover,
     private val authorImporter: AuthorImporter,
     private val zipImporter: ZipComicImporter,
+    private val subfolderDao: SubfolderDao,
+    private val directoryReader: DirectoryReader,
+    private val relocator: ComicRelocator,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -62,11 +68,17 @@ class LocalComicsViewModel @Inject constructor(
         previewImport(file, isZip = false)
     }
 
+    internal fun hasSavedAuthorTable(): Boolean = authorImporter.hasSavedRecords()
+
+    internal fun previewSavedAuthorTable() {
+        previewImport(null, isZip = false)
+    }
+
     internal fun previewZipImport(folder: Uri) {
         previewImport(folder, isZip = true)
     }
 
-    private fun previewImport(file: Uri, isZip: Boolean) {
+    private fun previewImport(file: Uri?, isZip: Boolean) {
         val root = cachedRootUri ?: return
         if (_uiState.value.isScanning || _authorImport.value != null) return
         _isZipImport.value = isZip
@@ -75,10 +87,17 @@ class LocalComicsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (isZip) context.contentResolver.takePersistableUriPermission(
-                    file, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val items = if (isZip) zipImporter.preview(file, Uri.parse(root))
-                    else authorImporter.preview(file, Uri.parse(root))
-                _authorImport.value = AuthorImportState(items = items, remaining = items.mapNotNull { it.source })
+                    requireNotNull(file), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val rootUri = Uri.parse(root)
+                val items = rootFolderScanner.withStableIndex {
+                    when {
+                        isZip -> zipImporter.preview(requireNotNull(file), rootUri)
+                        file == null -> authorImporter.previewSaved(rootUri)
+                        else -> authorImporter.preview(file, rootUri)
+                    }
+                }
+                _authorImport.value = AuthorImportState(items = items,
+                    remaining = items.filter { it.manualCollection == null && it.duplicate == null }.mapNotNull { it.source })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -87,12 +106,23 @@ class LocalComicsViewModel @Inject constructor(
         }
     }
 
+    internal fun chooseAuthorTableAssignment(source: String, useTable: Boolean) {
+        _authorImport.update { state ->
+            if (state == null || state.isReading || state.hasStarted ||
+                state.items.none { it.source == source && (it.manualCollection != null || it.duplicate != null) }) state
+            else state.copy(remaining = if (useTable) (state.remaining + source).distinct()
+                else state.remaining - source)
+        }
+    }
+
     internal fun executeAuthorImport() {
         val state = _authorImport.value ?: return
         val root = authorImportRoot ?: return
         if (state.isReading || state.isMoving || state.remaining.isEmpty() || _uiState.value.isScanning) return
         _authorImport.value = state.copy(isMoving = true, hasStarted = true, failures = emptyList())
-        viewModelScope.launch(Dispatchers.IO) { runAuthorImport(state, root) }
+        viewModelScope.launch(Dispatchers.IO) {
+            rootFolderScanner.withStableIndex { runAuthorImport(state, root) }
+        }
     }
 
     private suspend fun runAuthorImport(state: AuthorImportState, root: String) {
@@ -103,7 +133,9 @@ class LocalComicsViewModel @Inject constructor(
             check(settingsManager.rootFolderUri.first() == root) { "根文件夹已更换，请重新导入" }
             val result = runMoveBatch(state.remaining, { _authorImport.value?.isStopping == true }, { source ->
                 val item = bySource.getValue(source)
-                _authorImport.update { it?.copy(current = "${item.id} → ${item.author}") }
+                val description = if (item.duplicate == null) "${item.id} → ${item.author}"
+                    else "正在删除「未收录至合集」中的 ${item.duplicate.sourceName}"
+                _authorImport.update { it?.copy(current = description) }
                 if (_isZipImport.value) zipImporter.import(item, Uri.parse(root))
                 else authorImporter.move(item, Uri.parse(root), destinations)
             }, { _, success, _ ->
@@ -144,27 +176,6 @@ class LocalComicsViewModel @Inject constructor(
         else -> error.message ?: "操作失败，请重试"
     }
 
-    private val _tagOperation = MutableStateFlow(TagOperationState())
-    val tagOperation: StateFlow<TagOperationState> = _tagOperation.asStateFlow()
-
-    private fun runTagOperation(actionName: String, action: suspend () -> String) {
-        if (_tagOperation.value.isBusy) return
-        _tagOperation.update { it.copy(isBusy = true, error = null, successMessage = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val message = action()
-                _tagOperation.update { it.copy(successMessage = message, completedVersion = it.completedVersion + 1, completedAction = actionName) }
-                _uiState.update { it.copy(snackbarMessage = message) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _tagOperation.update { it.copy(error = tagErrorMessage(e)) }
-            } finally {
-                _tagOperation.update { it.copy(isBusy = false) }
-            }
-        }
-    }
-
     val localComics: StateFlow<List<LocalComic>> = combine(
         settingsManager.rootFolderUri,
         repository.observeManaged()
@@ -202,39 +213,76 @@ class LocalComicsViewModel @Inject constructor(
     // ---- 标签相关 ----
 
     private val _selectedTagIds = MutableStateFlow<Set<Long>>(emptySet())
-    val selectedTagIds: StateFlow<Set<Long>> = _selectedTagIds.asStateFlow()
-
     val allTags: StateFlow<List<TagEntity>> = tagRepository.observeAllTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** comicId → tagIds 映射，用于内存筛选 */
-    private val comicTagMap: StateFlow<Map<Long, Set<Long>>> = tagRepository.observeAllComicTagPairs()
-        .map { pairs ->
-            pairs.groupBy({ it.localComicId }, { it.tagId }).mapValues { it.value.toSet() }
-        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    val selectedTagIds = combine(_selectedTagIds, allTags) { selected, tags ->
+        val available = tags.mapTo(hashSetOf()) { it.id }
+        selected.intersect(available)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    /** 标签→漫画数量的映射（用于搜索栏展示） */
-    val tagComicCounts: StateFlow<Map<Long, Int>> = comicTagMap.map { map ->
-        val counts = mutableMapOf<Long, Int>()
-        map.values.forEach { tagIds -> tagIds.forEach { counts[it] = (counts[it] ?: 0) + 1 } }
-        counts
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    private val libraryComics = subfolderDao.observeManagedComics()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 按标签筛选后的分组列表 */
-    val filteredGroupedComics: StateFlow<List<LetterGroup>> = combine(
-        groupedComics, _selectedTagIds, comicTagMap
-    ) { groups, selected, tagMap ->
-        if (selected.isEmpty()) groups
-        else groups.mapNotNull { group ->
-            val filtered = group.items.filter { comic ->
-                val tags = tagMap[comic.id] ?: emptySet()
-                selected.all { it in tags }
-            }
-            if (filtered.isEmpty()) null else group.copy(items = filtered)
+    private val comicTagMap = tagRepository.observeAllSubfolderTagPairs()
+        .map { pairs -> pairs.groupBy({ it.folderUri }, { it.tagId }).mapValues { it.value.toSet() } }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val tagComicCounts = combine(libraryComics, comicTagMap) { comics, tags ->
+        comics.flatMap { tags[it.folderUri].orEmpty() }.groupingBy { it }.eachCount()
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    internal val authorSummaries = combine(libraryComics, comicTagMap, allTags) { comics, tags, names ->
+        val byId = names.associate { it.id to it.name }
+        comics.groupBy { it.localComicId }.mapValues { (_, works) ->
+            val topTags = works.flatMap { tags[it.folderUri].orEmpty() }
+                .mapNotNull(byId::get).groupingBy { it }.eachCount().entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .take(3).map { it.key }
+            AuthorSummary(topTags, works.mapNotNull { it.rating }.takeIf { it.isNotEmpty() }?.average())
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    internal val ratingBand = MutableStateFlow<RatingBand?>(null)
+    internal val comicOrder = MutableStateFlow(ComicOrder.Rating)
+
+    internal val filteredWorks = combine(libraryComics, comicTagMap, selectedTagIds, ratingBand, comicOrder) {
+        comics, tags, selectedTags, band, order ->
+        if (selectedTags.isEmpty() && band == null) emptyList()
+        else comics.asSequence().filter { comic ->
+            if (band != null) band.matches(comic.rating) else tags[comic.folderUri].orEmpty().containsAll(selectedTags)
+        }.sortedWith(comicComparator(order, { it.rating }, { it.pageCount }, { it.name }))
+            .map { FilteredWork(it, tags[it.folderUri].orEmpty()) }.toList()
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    internal fun selectRatingBand(band: RatingBand?) {
+        clearTagFilter()
+        ratingBand.value = band
+    }
+
+    internal fun setComicOrder(order: ComicOrder) {
+        comicOrder.value = order
+        if (order == ComicOrder.Pages) hydratePageCounts()
+    }
+
+    internal fun hydratePageCounts() {
+        viewModelScope.launch {
+            try {
+                rootFolderScanner.hydrateLibraryMetadata()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = "无法统计部分漫画页数") }
+            }
+        }
+    }
 
     fun toggleTagFilter(tagId: Long) {
+        ratingBand.value = null
         _selectedTagIds.update { current ->
             if (tagId in current) current - tagId else current + tagId
         }
@@ -242,40 +290,6 @@ class LocalComicsViewModel @Inject constructor(
 
     fun clearTagFilter() {
         _selectedTagIds.value = emptySet()
-    }
-
-    fun createTag(name: String) {
-        runTagOperation("create") {
-            require(allTags.value.none { it.name == name.trim() }) { "已存在同名标签" }
-            tagRepository.createTag(name)
-            "已创建标签「${name.trim()}」"
-        }
-    }
-
-    fun renameTag(id: Long, name: String) {
-        runTagOperation("rename") {
-            tagRepository.renameTag(id, name)
-            "已重命名为「${name.trim()}」"
-        }
-    }
-
-    fun deleteTag(id: Long) {
-        runTagOperation("delete") {
-            tagRepository.deleteTag(id)
-            _selectedTagIds.update { it - id }
-            "已删除标签"
-        }
-    }
-
-    // ---- 标签管理对话框 ----
-
-    fun showTagManageDialog() {
-        _tagOperation.value = TagOperationState()
-        _uiState.update { it.copy(showTagManageDialog = true) }
-    }
-
-    fun dismissTagManageDialog() {
-        _uiState.update { it.copy(showTagManageDialog = false) }
     }
 
     // ---- 多语言首字母分组 ----
@@ -564,19 +578,89 @@ class LocalComicsViewModel @Inject constructor(
     }
 
     fun requestDelete(id: Long) {
-        _uiState.update { it.copy(deleteConfirmId = id) }
+        if (_uiState.value.deleteConfirmId != null) return
+        runAuthorDeletion(id) { root, source, comics ->
+            if (comics.isEmpty()) {
+                deleteEmptyAuthor(id, root, source)
+                _uiState.update { it.copy(snackbarMessage = "已删除空作者文件夹") }
+            } else {
+                _uiState.update { state ->
+                    state.copy(deleteConfirmId = id, deleteComicNames = comics.map { it.comicName })
+                }
+            }
+        }
     }
 
     fun cancelDelete() {
-        _uiState.update { it.copy(deleteConfirmId = null) }
+        if (!_uiState.value.isScanning) {
+            _uiState.update { it.copy(deleteConfirmId = null, deleteComicNames = emptyList()) }
+        }
     }
 
-    fun confirmDelete() {
-        val id = _uiState.value.deleteConfirmId ?: return
-        viewModelScope.launch {
-            repository.delete(id)
-            _uiState.update { it.copy(deleteConfirmId = null, snackbarMessage = "已删除") }
+    fun confirmDelete(targetId: Long?) {
+        val sourceId = _uiState.value.deleteConfirmId ?: return
+        runAuthorDeletion(sourceId) { root, source, comics ->
+            if (comics.isNotEmpty()) {
+                val target = if (targetId == null) authorImporter.resolveCollection(
+                    root, RootFolderScanner.UNCATEGORIZED_NAME
+                ) else repository.observeById(targetId).first() ?: error("目标作者已不存在")
+                check(target.id != sourceId && directoryReader.list(root).any {
+                    it.isDirectory && it.uri.toString() == target.folderUri
+                }) { "目标作者文件夹无法访问" }
+                val indexed = repository.observeSubfolders(sourceId).first()
+                val sources = (comics.map { it.uri.toString() } + indexed.map { it.uri.toString() }).distinct()
+                sources.forEachIndexed { index, comicUri ->
+                    _uiState.update { it.copy(scanProgress = "正在迁移漫画 ${index + 1}/${sources.size}…") }
+                    relocator.move(comicUri, target, manuallyAssigned = true)
+                }
+            }
+            deleteEmptyAuthor(sourceId, root, source)
+            _uiState.update {
+                it.copy(snackbarMessage = if (comics.isEmpty()) "已删除空作者文件夹" else "已迁移漫画并删除作者文件夹")
+            }
         }
+    }
+
+    private fun runAuthorDeletion(
+        id: Long, operation: suspend (root: Uri, source: Uri, comics: List<DirectoryEntry>) -> Unit
+    ) {
+        val root = cachedRootUri ?: return
+        if (_uiState.value.isScanning || _authorImport.value != null) return
+        _uiState.update {
+            it.copy(deleteConfirmId = null, deleteComicNames = emptyList(), isScanning = true,
+                scanProgress = "正在检查作者文件夹…")
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                rootFolderScanner.withStableIndex {
+                    check(settingsManager.rootFolderUri.first() == root) { "根文件夹已更换，请重试" }
+                    val collection = repository.observeById(id).first() ?: error("作者已不存在")
+                    check(collection.sourceType == "COLLECTION") { "请选择作者合集" }
+                    val rootUri = Uri.parse(root)
+                    val sourceUri = Uri.parse(collection.folderUri)
+                    check(directoryReader.list(rootUri, requireComplete = true).any {
+                        it.uri == sourceUri && it.isDirectory
+                    }) { "作者文件夹已变化，请刷新后重试" }
+                    val children = directoryReader.list(sourceUri, rootUri, requireComplete = true)
+                    check(children.all { it.isDirectory || it.isZip }) { "作者文件夹包含其他文件，请先移出这些文件" }
+                    operation(rootUri, sourceUri, children)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = "删除未完成：${e.message ?: "请重试"}") }
+            } finally {
+                _uiState.update { it.copy(isScanning = false, scanProgress = "") }
+            }
+        }
+    }
+
+    private suspend fun deleteEmptyAuthor(id: Long, root: Uri, source: Uri) = withContext(NonCancellable) {
+        check(directoryReader.list(source, root, requireComplete = true).isEmpty()) { "作者文件夹仍有内容，未删除" }
+        check(android.provider.DocumentsContract.deleteDocument(context.contentResolver, source)) {
+            "文件夹删除失败，请检查写入权限"
+        }
+        repository.delete(id)
     }
 
     fun startEdit(id: Long) {

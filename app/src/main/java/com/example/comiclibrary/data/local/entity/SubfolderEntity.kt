@@ -35,5 +35,10 @@ data class SubfolderEntity(
     val coverUri: String?,
 
     @ColumnInfo(name = "pageCount")
-    val pageCount: Int
+    val pageCount: Int,
+
+    val rating: Int? = null,
+
+    @ColumnInfo(defaultValue = "0")
+    val manuallyAssigned: Boolean = false
 )

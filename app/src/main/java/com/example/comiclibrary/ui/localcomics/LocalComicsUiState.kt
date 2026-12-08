@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 data class LocalComicsUiState(
     val showEditDialogForId: Long? = null,
     val deleteConfirmId: Long? = null,
+    val deleteComicNames: List<String> = emptyList(),
     val snackbarMessage: String? = null,
     val isInitializing: Boolean = true,
     val isSetupComplete: Boolean = false,
@@ -15,6 +16,5 @@ data class LocalComicsUiState(
     val showOverflowMenu: Boolean = false,
     val showCreateCollectionDialog: Boolean = false,
     val showAddToCollectionDialog: Boolean = false,
-    val pendingComicUri: String? = null,
-    val showTagManageDialog: Boolean = false
+    val pendingComicUri: String? = null
 )

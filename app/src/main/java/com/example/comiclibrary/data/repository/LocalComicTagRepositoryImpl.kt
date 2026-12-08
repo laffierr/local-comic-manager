@@ -7,6 +7,7 @@ import com.example.comiclibrary.data.local.entity.SubfolderTagCrossRef
 import com.example.comiclibrary.data.local.entity.TagEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -69,6 +70,10 @@ class LocalComicTagRepositoryImpl @Inject constructor(
 
     override fun observeTagsForSubfolder(folderUri: String): Flow<List<TagEntity>> =
         tagDao.observeTagsForSubfolder(folderUri).distinctUntilChanged()
+
+    override fun observeSubfolderTagUsage(): Flow<Map<Long, Int>> =
+        tagDao.observeSubfolderTagUsage().map { usage -> usage.associate { it.tagId to it.comicCount } }
+            .distinctUntilChanged()
 
     override fun observeAllSubfolderTagPairs(): Flow<List<SubfolderTagCrossRef>> =
         tagDao.observeAllSubfolderTagPairs().distinctUntilChanged()

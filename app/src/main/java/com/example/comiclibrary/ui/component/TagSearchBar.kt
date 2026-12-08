@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.comiclibrary.data.local.entity.TagEntity
+import com.example.comiclibrary.ui.tags.TagNameSearch
 
 /**
  * 标签搜索下拉框。点击输入框弹出标签列表，选择标签后触发过滤。
@@ -47,6 +48,9 @@ fun TagSearchBar(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val index = remember(allTags) { TagNameSearch(allTags) }
+    val matches = remember(index, query) { index.filter(query) }
     val selectedTags = allTags.filter { it.id in selectedTagIds }
     val placeholder = if (selectedTags.isEmpty()) "按标签筛选…"
     else selectedTags.joinToString(", ") { it.name }
@@ -90,6 +94,18 @@ fun TagSearchBar(
             onDismissRequest = { expanded = false },
             modifier = Modifier.fillMaxWidth(0.92f).heightIn(max = 400.dp)
         ) {
+            if (allTags.isNotEmpty()) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    label = { Text("搜索标签") },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, "清除搜索")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
             if (allTags.isEmpty()) {
                 DropdownMenuItem(
                     text = { Text("暂无标签，点击管理创建") },
@@ -98,9 +114,11 @@ fun TagSearchBar(
                         onManageTags()
                     }
                 )
+            } else if (matches.isEmpty()) {
+                Text("没有匹配的标签", Modifier.padding(16.dp))
             } else {
-                Column(modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-                    allTags.forEach { tag ->
+                Column(modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                    matches.forEach { tag ->
                         val count = tagComicCounts[tag.id] ?: 0
                         val isSelected = tag.id in selectedTagIds
                         DropdownMenuItem(

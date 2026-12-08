@@ -10,8 +10,7 @@ import com.example.comiclibrary.data.repository.LocalComicRepository
 import com.example.comiclibrary.data.repository.LocalComicTagRepository
 import com.example.comiclibrary.data.local.entity.TagEntity
 import com.example.comiclibrary.domain.model.LocalComic
-import com.example.comiclibrary.util.CoverScanner
-import com.example.comiclibrary.util.FolderMover
+import com.example.comiclibrary.ui.tags.sortTagsByUsage
 import com.example.comiclibrary.util.ComicRelocator
 import com.example.comiclibrary.util.NaturalSort
 import com.example.comiclibrary.util.RootFolderScanner
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -40,9 +40,7 @@ class LocalComicDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: LocalComicRepository,
     private val tagRepository: LocalComicTagRepository,
-    private val folderMover: FolderMover,
     private val comicRelocator: ComicRelocator,
-    private val coverScanner: CoverScanner,
     private val settingsManager: SettingsManager,
     private val rootFolderScanner: RootFolderScanner,
     @ApplicationContext private val context: Context
@@ -173,6 +171,18 @@ class LocalComicDetailViewModel @Inject constructor(
     val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
 
     // 删除确认状态
+    internal fun rateComic(uri: String, rating: Int?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                repository.setRating(uri, rating)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "评分保存失败"
+            }
+        }
+    }
+
     private val _deleteConfirmUri = MutableStateFlow<String?>(null)
     val deleteConfirmUri: StateFlow<String?> = _deleteConfirmUri.asStateFlow()
     private val _isDeleting = MutableStateFlow(false)
@@ -183,12 +193,12 @@ class LocalComicDetailViewModel @Inject constructor(
     private val _tagEditMode = MutableStateFlow(false)
     val tagEditMode: StateFlow<Boolean> = _tagEditMode.asStateFlow()
 
-    /** 正在编辑标签的子漫画 folderUri，null 表示对话框关闭 */
-    private val _tagDialogFor = MutableStateFlow<String?>(null)
-    val tagDialogFor: StateFlow<String?> = _tagDialogFor.asStateFlow()
-
     /** 所有标签列表 */
     val allTags: StateFlow<List<TagEntity>> = tagRepository.observeAllTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tagsByUsage = combine(allTags, tagRepository.observeSubfolderTagUsage(), ::sortTagsByUsage)
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** folderUri → tagIds 映射 */
@@ -203,59 +213,6 @@ class LocalComicDetailViewModel @Inject constructor(
 
     fun exitTagEditMode() {
         _tagEditMode.value = false
-        _tagDialogFor.value = null
-    }
-
-    fun showTagDialog(folderUri: String) {
-        if (!_tagEditMode.value || _tagOperation.value.isBusy) return
-        _tagOperation.value = TagOperationState()
-        _tagDialogFor.value = folderUri
-    }
-
-    fun dismissTagDialog() {
-        if (!_tagOperation.value.isBusy) _tagDialogFor.value = null
-    }
-
-    fun createTag(name: String) {
-        val targetFolderUri = _tagDialogFor.value
-        runTagOperation("create") {
-            tagRepository.createAndAssignTag(name, targetFolderUri)
-            "已添加标签「${name.trim()}」"
-        }
-    }
-
-    fun toggleSubfolderTag(folderUri: String, tagId: Long) {
-        runTagOperation("toggle") {
-            tagRepository.toggleSubfolderTag(folderUri, tagId)
-            "标签已更新"
-        }
-    }
-
-    fun addComicFolder(sourceUri: Uri) {
-        val targetUriStr = localComic.value?.folderUri?.takeIf { it.isNotBlank() } ?: run {
-            _snackbarMessage.value = "加载失败，请返回重试"
-            return
-        }
-        val targetUri = Uri.parse(targetUriStr)
-
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val scanResult = coverScanner.scanFolder(sourceUri)
-                if (scanResult.pageCount == 0) {
-                    _snackbarMessage.value = "所选文件夹中没有图片，不是有效的漫画文件夹"
-                    return@launch
-                }
-                val movedName = folderMover.moveFolder(sourceUri, targetUri)
-                if (movedName != null) {
-                    repository.refreshSubfolders(localComicId, targetUriStr)
-                    _snackbarMessage.value = "已添加「$movedName」"
-                } else {
-                    _snackbarMessage.value = "移动失败，请重试"
-                }
-            } catch (e: Exception) {
-                _snackbarMessage.value = "添加失败，请重试"
-            }
-        }
     }
 
     // ---- 批量选择 ----
@@ -365,7 +322,7 @@ class LocalComicDetailViewModel @Inject constructor(
                 val result = runMoveBatch(pending, { stopMoves }, { uri ->
                     val name = subfolders.value.find { it.uri.toString() == uri }?.name ?: "漫画"
                     _moveState.value = _moveState.value.copy(current = name, destination = target.name)
-                    comicRelocator.move(uri, target)
+                    comicRelocator.move(uri, target, manuallyAssigned = true)
                 }, { uri, success, count ->
                     if (success) {
                         _moveState.value = _moveState.value.copy(succeeded = _moveState.value.succeeded + 1)

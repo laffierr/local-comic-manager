@@ -45,7 +45,9 @@ class LocalComicRepositoryImpl @Inject constructor(
                     name = e.name,
                     uri = Uri.parse(e.folderUri),
                     coverUri = e.coverUri?.takeIf { it.isNotEmpty() },
-                    pageCount = e.pageCount
+                    pageCount = e.pageCount,
+                    rating = e.rating,
+                    manuallyAssigned = e.manuallyAssigned
                 )
             }
         }.distinctUntilChanged()
@@ -83,7 +85,15 @@ class LocalComicRepositoryImpl @Inject constructor(
         return dao.findByName(name)?.toDomain()
     }
 
-    override suspend fun relocateSubfolder(sourceUri: String, targetId: Long, name: String, newUri: String) {
+    override fun observeRating(uri: String): Flow<Int?> =
+        subfolderDao.observeByUri(uri).map { it?.rating }.distinctUntilChanged()
+
+    override suspend fun setRating(uri: String, rating: Int?) {
+        require(rating == null || rating in 1..10)
+        check(subfolderDao.setRating(uri, rating) > 0) { "漫画已移动或删除，请重新打开后再评分" }
+    }
+
+    override suspend fun relocateSubfolder(sourceUri: String, targetId: Long, name: String, newUri: String, manuallyAssigned: Boolean?) {
         database.withTransaction {
             val source = subfolderDao.findByUri(sourceUri)
             val destination = if (sourceUri == newUri) source else subfolderDao.findByUri(newUri)
@@ -102,14 +112,20 @@ class LocalComicRepositoryImpl @Inject constructor(
                     ).toString() else null
                 }.getOrNull()
             }
-            val updated = SubfolderEntity(old?.id ?: 0, targetId, name, newUri, cover, old?.pageCount ?: 0)
+            val updated = SubfolderEntity(
+                old?.id ?: 0, targetId, name, newUri, cover, old?.pageCount ?: 0,
+                old?.rating, manuallyAssigned ?: old?.manuallyAssigned ?: false
+            )
             subfolderDao.insertAll(listOf(updated))
             if (sourceUri != newUri) database.tagDao().moveSubfolderTags(sourceUri, newUri)
         }
     }
 
     override suspend fun deleteSubfolderByUri(folderUri: String) {
-        subfolderDao.deleteByFolderUri(folderUri)
+        database.withTransaction {
+            subfolderDao.deleteByFolderUri(folderUri)
+            database.tagDao().deleteSubfolderTags(folderUri)
+        }
     }
 
     override suspend fun insertSubfolder(localComicId: Long, name: String, folderUri: String, coverUri: String?, pageCount: Int) {
@@ -121,7 +137,9 @@ class LocalComicRepositoryImpl @Inject constructor(
                 name = name,
                 folderUri = folderUri,
                 coverUri = coverUri,
-                pageCount = pageCount
+                pageCount = pageCount,
+                rating = existing?.rating,
+                manuallyAssigned = existing?.manuallyAssigned ?: false
             )))
         }
     }
