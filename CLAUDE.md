@@ -25,7 +25,7 @@ Android 漫画管理应用。Jetpack Compose，SDK 36 (min 26)。
 
 **Tech stack:** Kotlin, Jetpack Compose (Material 3), Hilt DI, Room database, DataStore preferences, Coil image loading, Navigation Compose.
 
-### 待实现：文件组织规则
+### 当前文件组织规则
 
 软件最终形态基于一个**大文件夹**（根目录）来管理漫画。文件夹结构判定规则：
 
@@ -47,7 +47,7 @@ Android 漫画管理应用。Jetpack Compose，SDK 36 (min 26)。
 
 ```bash
 # Build debug APK (requires JAVA_HOME set)
-export JAVA_HOME="D:\\APPs\\Android Studio\\jbr"
+export JAVA_HOME="/d/APPs/Android Studio/jbr"
 export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew assembleDebug
 
@@ -87,22 +87,21 @@ MVVM with repository pattern:
 ### Navigation Structure
 
 ```
-NavHost (startDestination = "tabs")
-  ├── "tabs" → MainTabsContent (HorizontalPager + BottomNavigationBar)
-  │     ├── Page 0: BookshelfScreen
-  │     └── Page 1: FavoritesScreen
-  ├── "home" → HomeScreen
+NavHost (startDestination = "local-comics")
+  ├── "local-comics" → LocalComicsScreen（作者列表与筛选）
+  ├── "local-comics/{localComicId}" → LocalComicDetailScreen
+  ├── "local-reader/{localComicId}/{folderUri}" → ReaderScreen
+  ├── "local-comic-tags/{folderUri}" → LocalComicTagsScreen
+  ├── "local-tag-library" → LocalComicTagsScreen（标签库）
   ├── "comic/{comicId}" → ComicDetailScreen
-  ├── "favorites/collection/{collectionId}" → CollectionDetailScreen
   ├── "reader/{comicId}" → ReaderScreen
   ├── "tag-comics/{tagId}/{tagName}" → TagComicsScreen
   └── "tags" → TagScreen
 ```
 
 Key points:
-- Main tabs (Bookshelf/Favorites) use HorizontalPager for swipe navigation, NOT NavHost routing
-- Detail screens push on top of "tabs" via NavHost — bottom bar auto-hides
-- Bottom bar is inside MainTabsContent, not in MainScreen
+- 当前没有 MainTabsContent、HorizontalPager 主标签页或 FavoritesScreen
+- 旧书架与旧数据页面的部分代码仍保留，入口以 AppNavGraph 为准
 - `AppNavGraph` takes `onThemeSettings` callback from MainScreen
 
 ### Theme Architecture
@@ -117,8 +116,8 @@ Key points:
 
 ### Version Bumping
 每次修改完 bug 或完成功能后，必须在 `app/build.gradle.kts` 中同时推进 `versionCode` 和 `versionName`：
-- `versionCode` 递增 1 (当前 43)
-- `versionName` 按语义化版本递增 (当前 0.8.14)
+- `versionCode` 递增 1，当前值以 `app/build.gradle.kts` 为准
+- `versionName` 按语义化版本递增，当前值以 `app/build.gradle.kts` 为准
 
 版本号规则（语义化版本 SemVer）：
 
@@ -159,7 +158,7 @@ Both `themeMode` and `themeColor` are DataStore-backed `Flow`s. `setThemeMode()`
 All file access goes through Android's Storage Access Framework (SAF). Folder URIs must have persistable permissions granted via `contentResolver.takePersistableUriPermission()`. `CoverScanner` and `ImageEnumerator` work exclusively with `DocumentFile`.
 
 ### Room DAOs
-- Observables return `Flow<List<ComicWithCollections>>` (transaction-wrapped)
+- Observables return domain-specific Flow values; relationship reads use transactions where required
 - Write operations are `suspend` functions
 - Foreign key cascades are defined in entity cross-refs, not in DAO queries
 
@@ -195,8 +194,8 @@ android.suppressUnsupportedCompileSdk=36
 | Navigation | `ui/navigation/AppNavGraph.kt`, `Screen.kt`, `BottomNavItem.kt` |
 | Bookshelf | `ui/bookshelf/BookshelfScreen.kt`, `BookshelfViewModel.kt`, `BookshelfUiState.kt` |
 | Comic detail | `ui/comicdetail/ComicDetailScreen.kt`, `ComicDetailViewModel.kt` |
-| Favorites | `ui/favorites/FavoritesScreen.kt`, `FavoritesViewModel.kt`, `CollectionDetailScreen.kt` |
+| Local library | `ui/localcomics/LocalComicsScreen.kt`, `LocalComicsViewModel.kt`, `LocalComicDetailScreen.kt` |
 | Tags | `ui/tags/TagScreen.kt`, `TagViewModel.kt` |
 | Database | `data/local/AppDatabase.kt`, `dao/*.kt`, `entity/*.kt` |
-| Repositories | `data/repository/ComicRepository.kt`, `TagRepository.kt`, `CollectionRepository.kt` |
+| Repositories | `data/repository/ComicRepository.kt`, `TagRepository.kt`, `LocalComicRepository.kt` |
 | Components | `ui/component/ComicCoverCard.kt`, `ConfirmDeleteDialog.kt`, `ThemeSettingsDialog.kt`, etc. |

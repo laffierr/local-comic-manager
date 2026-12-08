@@ -46,8 +46,8 @@ private val favoriteColor = Color(0xFFFF4081)
 fun ComicCoverCard(
     comic: Comic,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,

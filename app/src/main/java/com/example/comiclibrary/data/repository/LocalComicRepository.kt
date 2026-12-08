@@ -1,6 +1,7 @@
 package com.example.comiclibrary.data.repository
 
 import com.example.comiclibrary.domain.model.LocalComic
+import com.example.comiclibrary.domain.model.CollectionLocationChange
 import com.example.comiclibrary.util.ScannedSubfolder
 import kotlinx.coroutines.flow.Flow
 
@@ -11,6 +12,7 @@ interface LocalComicRepository {
     suspend fun create(name: String, description: String, folderUri: String, sourceType: String = "MANUAL"): Long
     suspend fun update(id: Long, name: String, description: String)
     suspend fun updateFolderUri(id: Long, folderUri: String)
+    suspend fun updateCollectionLocation(change: CollectionLocationChange)
     suspend fun delete(id: Long)
     suspend fun findByName(name: String): LocalComic?
     suspend fun deleteAllManaged()

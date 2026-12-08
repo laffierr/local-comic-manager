@@ -10,6 +10,7 @@ import com.example.comiclibrary.data.local.entity.LocalComicEntity
 import com.example.comiclibrary.data.local.entity.SubfolderEntity
 import com.example.comiclibrary.data.model.toDomain
 import com.example.comiclibrary.domain.model.LocalComic
+import com.example.comiclibrary.domain.model.CollectionLocationChange
 import com.example.comiclibrary.util.ScannedSubfolder
 import com.example.comiclibrary.util.SubfolderScanner
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,21 @@ class LocalComicRepositoryImpl @Inject constructor(
 
     override suspend fun updateFolderUri(id: Long, folderUri: String) {
         dao.updateFolderUri(id, folderUri)
+    }
+
+    override suspend fun updateCollectionLocation(change: CollectionLocationChange) {
+        database.withTransaction {
+            val comics = subfolderDao.getByLocalComicIdSnapshot(change.id)
+            check(comics.all { it.folderUri in change.comicUris }) { "漫画目录已变化，请重新扫描后再改名" }
+            dao.updateNameAndDescription(change.id, change.name, change.description)
+            dao.updateFolderUri(change.id, change.folderUri)
+            for (comic in comics) {
+                val uri = change.comicUris.getValue(comic.folderUri)
+                if (uri == comic.folderUri) continue
+                subfolderDao.updateLocation(comic.id, uri, null)
+                database.tagDao().moveSubfolderTags(comic.folderUri, uri)
+            }
+        }
     }
 
     override suspend fun delete(id: Long) {
@@ -156,7 +172,9 @@ class LocalComicRepositoryImpl @Inject constructor(
                 name = sf.name,
                 folderUri = sf.uri.toString(),
                 coverUri = sf.coverUri,
-                pageCount = sf.pageCount
+                pageCount = sf.pageCount,
+                rating = byUri[sf.uri.toString()]?.rating,
+                manuallyAssigned = byUri[sf.uri.toString()]?.manuallyAssigned ?: false
             )
         }
         val retained = updated.map { it.folderUri }.toSet()

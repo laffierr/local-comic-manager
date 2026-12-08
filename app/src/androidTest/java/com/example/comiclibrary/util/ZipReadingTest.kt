@@ -154,7 +154,7 @@ class ZipReadingTest {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
             val enumerator = ImageEnumerator(context, directory, archives())
-            val scanner = RootFolderScanner(context, enumerator, FolderMover(context, directory, enumerator), db.localComicDao(), db.subfolderDao(), SettingsManager(context))
+            val scanner = RootFolderScanner(context, enumerator, FolderMover(context, directory, enumerator), db.localComicDao(), db.subfolderDao(), SettingsManager(context), db)
             val result = scanner.scanAndSync(root, quick = false)
             assertTrue(result.errors.toString(), result.errors.isEmpty())
             assertEquals(1, result.uncategorizedMoved)

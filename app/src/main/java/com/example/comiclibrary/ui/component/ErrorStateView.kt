@@ -21,8 +21,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ErrorStateView(
     message: String,
-    onRetry: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier

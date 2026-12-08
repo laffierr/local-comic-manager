@@ -14,6 +14,7 @@ import com.example.comiclibrary.util.DirectoryEntry
 import com.example.comiclibrary.data.repository.LocalComicRepository
 import com.example.comiclibrary.data.repository.LocalComicTagRepository
 import com.example.comiclibrary.domain.model.LocalComic
+import com.example.comiclibrary.util.AuthorFolderManager
 import com.example.comiclibrary.util.CoverScanner
 import com.example.comiclibrary.util.FolderMover
 import com.example.comiclibrary.util.NaturalSort
@@ -42,6 +43,7 @@ import javax.inject.Inject
 @HiltViewModel
 class LocalComicsViewModel @Inject constructor(
     private val repository: LocalComicRepository,
+    private val authorFolderManager: AuthorFolderManager,
     private val tagRepository: LocalComicTagRepository,
     private val settingsManager: SettingsManager,
     private val rootFolderScanner: RootFolderScanner,
@@ -185,7 +187,11 @@ class LocalComicsViewModel @Inject constructor(
         } else {
             managed
         }
-    }.catch { emit(emptyList()) }
+    }.catch { error ->
+        android.util.Log.e("LocalComics", "Cannot load library", error)
+        _uiState.update { it.copy(snackbarMessage = "漫画库读取失败，请重试") }
+        emit(emptyList())
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** 按首字母分组后的合集列表，用于字母索引快速定位 */
@@ -423,6 +429,8 @@ class LocalComicsViewModel @Inject constructor(
                         snackbarMessage = msg
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -460,6 +468,8 @@ class LocalComicsViewModel @Inject constructor(
                         snackbarMessage = msg
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isScanning = false, scanProgress = "", snackbarMessage = "扫描失败，请重试")
@@ -470,18 +480,16 @@ class LocalComicsViewModel @Inject constructor(
 
     fun changeRootFolder(newUri: Uri, newName: String) {
         if (_uiState.value.isScanning || _authorImport.value != null) return
+        if (cachedRootUri == newUri.toString()) {
+            _uiState.update { it.copy(snackbarMessage = "当前已使用此漫画库") }
+            return
+        }
         _uiState.update { it.copy(isScanning = true, scanProgress = "正在扫描新文件夹...") }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 清除旧的合集数据
-                repository.deleteAllManaged()
-                // 绑定新文件夹
-                settingsManager.setRootFolder(newUri.toString(), newName)
-                // 扫描
-                val result = rootFolderScanner.scanAndSync(
-                    rootUri = newUri,
-                    onProgress = { msg -> _uiState.update { it.copy(scanProgress = msg) } }
-                )
+                val result = rootFolderScanner.switchRoot(newUri, newName) { msg ->
+                    _uiState.update { it.copy(scanProgress = msg) }
+                }
                 _uiState.update {
                     it.copy(
                         isScanning = false,
@@ -489,9 +497,11 @@ class LocalComicsViewModel @Inject constructor(
                         snackbarMessage = "已切换到「${newName}」，发现 ${result.collectionsCreated} 个合集"
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(isScanning = false, scanProgress = "", snackbarMessage = "切换失败，请重试")
+                    it.copy(isScanning = false, scanProgress = "", snackbarMessage = "切换失败，原漫画库已保留：${e.message ?: "请重试"}")
                 }
             }
         }
@@ -551,6 +561,8 @@ class LocalComicsViewModel @Inject constructor(
                     sourceType = "COLLECTION"
                 )
                 _uiState.update { it.copy(showCreateCollectionDialog = false, snackbarMessage = "已创建合集「$name」") }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(showCreateCollectionDialog = false, snackbarMessage = "创建失败: ${e.message}") }
             }
@@ -571,6 +583,8 @@ class LocalComicsViewModel @Inject constructor(
                 launch {
                     try { repository.refreshSubfolders(id, folderUri) } catch (_: Exception) { }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = "创建失败: ${e.message}") }
             }
@@ -672,40 +686,18 @@ class LocalComicsViewModel @Inject constructor(
     }
 
     fun updateLocalComic(id: Long, name: String, description: String) {
+        if (_uiState.value.isScanning || _authorImport.value != null) return
+        _uiState.update { it.copy(isScanning = true, scanProgress = "正在更新作者…") }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 获取当前条目以比较名称和获取 folderUri
-                val current = repository.observeById(id).first()
-                if (current == null) {
-                    _uiState.update { it.copy(showEditDialogForId = null, snackbarMessage = "合集不存在") }
-                    return@launch
-                }
-
-                // 如果名称变化且 folderUri 有效，尝试重命名物理文件夹
-                var newFolderUri: String? = null
-                if (name != current.name && current.folderUri.isNotBlank()) {
-                    try {
-                        val docUri = android.net.Uri.parse(current.folderUri)
-                        val renamedUri = android.provider.DocumentsContract.renameDocument(
-                            context.contentResolver, docUri, name
-                        )
-                        if (renamedUri != null) {
-                            newFolderUri = renamedUri.toString()
-                        }
-                    } catch (_: Exception) {
-                        // 物理重命名失败（如权限不足、非本地存储），仅改 DB 名称
-                    }
-                }
-
-                // 更新 DB
-                repository.update(id, name, description)
-                if (newFolderUri != null) {
-                    repository.updateFolderUri(id, newFolderUri)
-                }
-
+                authorFolderManager.rename(id, name.trim(), description)
                 _uiState.update { it.copy(showEditDialogForId = null, snackbarMessage = "已更新") }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(showEditDialogForId = null, snackbarMessage = "更新失败，请重试") }
+                _uiState.update { it.copy(snackbarMessage = "更新失败：${e.message ?: "请重试"}") }
+            } finally {
+                _uiState.update { it.copy(isScanning = false, scanProgress = "") }
             }
         }
     }
@@ -735,6 +727,8 @@ class LocalComicsViewModel @Inject constructor(
                     showAddToCollectionDialog = true,
                     pendingComicUri = uri.toString()
                 ) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = "读取漫画失败：${e.message ?: "请检查文件权限"}") }
             }
@@ -766,6 +760,8 @@ class LocalComicsViewModel @Inject constructor(
                 } else {
                     _uiState.update { it.copy(showAddToCollectionDialog = false, snackbarMessage = "添加失败，请重试") }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(showAddToCollectionDialog = false, snackbarMessage = "添加失败，请重试") }
             }

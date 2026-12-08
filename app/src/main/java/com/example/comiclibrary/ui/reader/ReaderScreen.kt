@@ -55,7 +55,7 @@ fun ReaderScreen(onBack: () -> Unit, onEditTags: ((String) -> Unit)? = null, vie
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             state.isLoading -> LoadingIndicator()
-            state.error != null -> ErrorStateView(state.error!!, viewModel::retry)
+            state.error != null -> ErrorStateView(state.error!!, onRetry = viewModel::retry)
             state.comic != null && state.imageUris.isNotEmpty() -> key(state.comic!!.folderUri) {
                 ReaderContent(state, viewModel, onBack, onEditTags)
             }

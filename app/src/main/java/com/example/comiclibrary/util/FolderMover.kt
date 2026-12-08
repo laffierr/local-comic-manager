@@ -48,7 +48,7 @@ class FolderMover @Inject constructor(
         val parentId = sourceId.substringBeforeLast('/', "")
         if (parentId.isEmpty()) throw java.io.IOException("无法确认源文件夹状态，请重新授权后重试")
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(sourceUri, parentId)
-        return directoryReader.list(parentUri).none { it.uri == sourceUri }
+        return directoryReader.list(parentUri, requireComplete = true).none { it.uri == sourceUri }
     }
 
     fun moveFolderDetailed(
@@ -166,8 +166,12 @@ class FolderMover @Inject constructor(
             copyAllFiles(sourceDoc.uri, destDir, resolver)
         } catch (e: Exception) {
             // 复制失败，清理目标中已创建的内容。源文件不动。
-            try { destDir.delete() } catch (_: Exception) { }
-            return null
+            try {
+                if (!destDir.delete()) android.util.Log.w("FolderMover", "复制失败后无法清理目标副本", e)
+            } catch (cleanupError: Exception) {
+                e.addSuppressed(cleanupError)
+            }
+            throw java.io.IOException("复制漫画失败，源文件已保留：${e.message}", e)
         }
 
         // 作者导入先记录完整副本的位置，再由调用方确认并删除源。
@@ -183,7 +187,7 @@ class FolderMover @Inject constructor(
      * 检查目标目录中是否已有同名文件夹，有则自动追加后缀 (1)、(2)...
      */
     private fun resolveDuplicateName(folderName: String, targetParentUri: Uri): String {
-        val existingNames = directoryReader.list(targetParentUri)
+        val existingNames = directoryReader.list(targetParentUri, requireComplete = true)
             .map { it.name }
             .toSet()
         if (folderName !in existingNames) return folderName
@@ -200,7 +204,7 @@ class FolderMover @Inject constructor(
         dest: DocumentFile,
         resolver: ContentResolver
     ) {
-        for (file in directoryReader.list(source)) {
+        for (file in directoryReader.list(source, requireComplete = true)) {
             if (file.isDirectory) {
                 val subDir = dest.createDirectory(file.name)
                     ?: throw java.io.IOException("无法创建目标子文件夹")
@@ -214,8 +218,13 @@ class FolderMover @Inject constructor(
                 inputStream.use { input ->
                     val outputStream = resolver.openOutputStream(newFile.uri) ?: throw java.io.IOException("无法写入目标文件")
                     outputStream.use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
+                        val copied = input.copyTo(output, bufferSize = 64 * 1024)
+                        check(file.size == null || copied == file.size) { "文件复制不完整，源漫画已保留：${file.name}" }
                     }
+                }
+                val written = directoryReader.describe(newFile.uri)?.size
+                check(file.size == null || written == null || file.size == written) {
+                    "目标文件大小不一致，源漫画已保留：${file.name}"
                 }
             }
         }

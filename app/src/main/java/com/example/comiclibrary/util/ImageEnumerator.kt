@@ -19,7 +19,8 @@ class ImageEnumerator @Inject constructor(
     private val queryLocks = Array(16) { Any() }
     fun invalidateCache() { cache.clear(); zipSource.invalidate() }
 
-    fun listChildren(folderUri: Uri, treeUri: Uri? = null): List<DirectoryEntry> = directoryReader.list(folderUri, treeUri)
+    fun listChildren(folderUri: Uri, treeUri: Uri? = null): List<DirectoryEntry> =
+        directoryReader.list(folderUri, treeUri, requireComplete = true)
 
     fun listImages(folderUri: Uri, treeUri: Uri? = null, sort: Boolean = true): List<DirectoryEntry> {
         val key = folderUri.toString()

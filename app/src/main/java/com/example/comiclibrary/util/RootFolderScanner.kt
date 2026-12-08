@@ -3,6 +3,8 @@ package com.example.comiclibrary.util
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
+import com.example.comiclibrary.data.local.AppDatabase
 import com.example.comiclibrary.data.local.dao.LocalComicDao
 import com.example.comiclibrary.data.local.dao.SubfolderDao
 import com.example.comiclibrary.data.local.entity.LocalComicEntity
@@ -10,6 +12,7 @@ import com.example.comiclibrary.data.local.entity.SubfolderEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -33,7 +36,8 @@ class RootFolderScanner @Inject constructor(
     private val folderMover: FolderMover,
     private val localComicDao: LocalComicDao,
     private val subfolderDao: SubfolderDao,
-    private val settingsManager: SettingsManager
+    private val settingsManager: SettingsManager,
+    private val database: AppDatabase
 ) {
     companion object { const val UNCATEGORIZED_NAME = "未收录至合集" }
     private val scanMutex = Mutex()
@@ -44,6 +48,34 @@ class RootFolderScanner @Inject constructor(
         withContext(Dispatchers.IO) { scanMutex.withLock { scanRoot(rootUri, onProgress, quick) } }
 
     suspend fun <T> withStableIndex(action: suspend () -> T): T = scanMutex.withLock { action() }
+
+    suspend fun switchRoot(rootUri: Uri, name: String, onProgress: (String) -> Unit): ScanResult =
+        withContext(Dispatchers.IO) {
+            scanMutex.withLock {
+                val oldUri = settingsManager.rootFolderUri.first()
+                val oldName = settingsManager.rootFolderName.first()
+                if (oldUri == rootUri.toString()) return@withLock ScanResult()
+                // 查询失败或扫描报告错误时，事务回滚，旧库的评分和标签保持原样。
+                try {
+                    database.withTransaction {
+                        imageEnumerator.listChildren(rootUri)
+                        localComicDao.deleteAllManaged()
+                        val result = scanRoot(rootUri, onProgress, quick = true)
+                        check(result.errors.isEmpty()) { result.errors.joinToString("；") }
+                        settingsManager.setRootFolder(rootUri.toString(), name)
+                        result
+                    }
+                } catch (error: Exception) {
+                    withContext(NonCancellable) {
+                        if (settingsManager.rootFolderUri.first() != oldUri) {
+                            if (oldUri == null) settingsManager.clearRootFolder()
+                            else settingsManager.setRootFolder(oldUri, oldName ?: "漫画库")
+                        }
+                    }
+                    throw error
+                }
+            }
+        }
 
     private suspend fun scanRoot(rootUri: Uri, onProgress: (String) -> Unit, quick: Boolean): ScanResult {
         imageEnumerator.invalidateCache()
@@ -163,9 +195,10 @@ class RootFolderScanner @Inject constructor(
                         if (images.isEmpty() && dir.isZip) cached ?: SubfolderEntity(
                             localComicId = collectionId, name = dir.comicName, folderUri = dir.uri.toString(), coverUri = null, pageCount = 0)
                         else if (images.isEmpty()) null
-                        else SubfolderEntity(id = cached?.id ?: 0, localComicId = collectionId,
-                            name = dir.comicName, folderUri = dir.uri.toString(),
-                            coverUri = imageEnumerator.cover(images)?.uri?.toString(), pageCount = images.size)
+                        else (cached ?: SubfolderEntity(localComicId = collectionId,
+                            name = dir.comicName, folderUri = dir.uri.toString(), coverUri = null, pageCount = 0))
+                            .copy(name = dir.comicName,
+                                coverUri = imageEnumerator.cover(images)?.uri?.toString(), pageCount = images.size)
                     }
                 } }.awaitAll().filterNotNull()
             }

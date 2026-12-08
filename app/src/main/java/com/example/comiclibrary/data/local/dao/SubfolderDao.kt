@@ -20,6 +20,9 @@ interface SubfolderDao {
     @Query("UPDATE subfolders SET name = :name, coverUri = :coverUri, pageCount = :pageCount WHERE id = :id AND folderUri = :uri AND localComicId = :collectionId")
     suspend fun updateScannedMetadata(id: Long, uri: String, collectionId: Long, name: String, coverUri: String?, pageCount: Int)
 
+    @Query("UPDATE subfolders SET folderUri = :uri, coverUri = :coverUri WHERE id = :id")
+    suspend fun updateLocation(id: Long, uri: String, coverUri: String?)
+
     @Query("SELECT * FROM subfolders WHERE folderUri = :uri LIMIT 1")
     suspend fun findByUri(uri: String): SubfolderEntity?
 

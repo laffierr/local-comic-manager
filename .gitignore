@@ -11,3 +11,7 @@ local.properties
 *.jks
 keystore.properties
 .claude/
+.kotlin/
+.gradle-user/
+*.apk
+/archives/

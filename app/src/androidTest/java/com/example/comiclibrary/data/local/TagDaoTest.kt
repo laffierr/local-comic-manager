@@ -126,13 +126,13 @@ class TagDaoTest {
         }
     }
 
-    @Test fun existingCoverIsNotHydratedAgainWhenPageCountIsZero() = runBlocking {
+    @Test fun missingPageCountStillRequiresMetadataHydration() = runBlocking {
         val collection = db.localComicDao().insert(LocalComicEntity(name = "合集", folderUri = "root"))
         db.subfolderDao().insertAll(listOf(SubfolderEntity(localComicId = collection,
             name = "漫画", folderUri = "comic", coverUri = null, pageCount = 0)))
         assertEquals(1, db.subfolderDao().getUnhydrated(collection).size)
         db.subfolderDao().hydrateCovers(mapOf("comic" to "cover"))
-        assertTrue(db.subfolderDao().getUnhydrated(collection).isEmpty())
+        assertEquals(1, db.subfolderDao().getUnhydrated(collection).size)
     }
 
     @Test fun largeBatchDoesNotExceedSqliteBindLimit() = runBlocking {
