@@ -30,11 +30,11 @@ class TagRepositoryImpl @Inject constructor(
             .distinctUntilChanged()
 
     override suspend fun createTag(name: String): Long {
-        return tagDao.insertTag(TagEntity(name = name))
+        return tagDao.getOrCreateTag(name)
     }
 
     override suspend fun updateTag(id: Long, name: String) {
-        tagDao.updateTag(id, name)
+        tagDao.renameTag(id, name)
     }
 
     override suspend fun deleteTag(id: Long) {

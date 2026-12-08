@@ -10,19 +10,20 @@ fun ConfirmDeleteDialog(
     title: String,
     message: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isBusy: Boolean = false
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("删除", color = androidx.compose.ui.graphics.Color.Red)
+            TextButton(onClick = onConfirm, enabled = !isBusy) {
+                Text(if (isBusy) "正在删除…" else "删除", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
                 Text("取消")
             }
         }

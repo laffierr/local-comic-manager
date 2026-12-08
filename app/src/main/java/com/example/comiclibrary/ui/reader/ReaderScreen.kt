@@ -2,18 +2,9 @@ package com.example.comiclibrary.ui.reader
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,30 +14,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Toc
-import androidx.compose.material3.BottomAppBar
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -55,215 +31,156 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.size.Size
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import com.example.comiclibrary.ui.component.ErrorStateView
 import com.example.comiclibrary.ui.component.LoadingIndicator
-import kotlinx.coroutines.delay
+
+@Composable
+fun ReaderScreen(onBack: () -> Unit, viewModel: ReaderViewModel = hiltViewModel()) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        when {
+            state.isLoading -> LoadingIndicator()
+            state.error != null -> ErrorStateView(state.error!!, viewModel::retry)
+            state.comic != null && state.imageUris.isNotEmpty() -> key(state.comic!!.folderUri) {
+                ReaderContent(state, viewModel, onBack)
+            }
+        }
+        if (state.isLoading || state.error != null) IconButton(onClick = onBack,
+            modifier = Modifier.statusBarsPadding().align(Alignment.TopStart)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(
-    onBack: () -> Unit,
-    viewModel: ReaderViewModel = hiltViewModel()
-) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    if (uiState.isLoading) { LoadingIndicator(); return }
-    if (uiState.error != null) {
-        ErrorStateView(message = uiState.error!!, onRetry = {})
-        return
-    }
-    val comic = uiState.comic ?: return
-    val totalPages = uiState.imageUris.size
-
-    val listState = rememberLazyListState()
-    val pagerState = rememberPagerState(
-        initialPage = uiState.currentPage.coerceIn(0, totalPages.coerceAtLeast(1) - 1),
-        pageCount = { totalPages.coerceAtLeast(1) }
-    )
-    var seekTrigger by remember { mutableIntStateOf(-1) }
-
-    // Sync current page FROM scroll/pager TO viewModel — keyed by readingMode to
-    // prevent stale LaunchedEffect from overriding the page after a mode switch.
-    if (uiState.readingMode == ReaderMode.SCROLL) {
-        val visiblePage by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
-        LaunchedEffect(visiblePage, uiState.readingMode) {
-            if (uiState.readingMode == ReaderMode.SCROLL) {
-                viewModel.setCurrentPage(visiblePage - 1)
-            }
+private fun ReaderContent(state: ReaderUiState, viewModel: ReaderViewModel, onBack: () -> Unit) {
+    val total = state.imageUris.size
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
+    val pager = rememberPagerState(initialPage = 0, pageCount = { total })
+    val scope = rememberCoroutineScope()
+    var sliderPage by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
+    var initialPositionSet by remember { mutableStateOf(false) }
+    var pendingSeek by remember { mutableIntStateOf(-1) }
+    // One observer for the active mode. No competing initial seek/mode/page effects.
+    LaunchedEffect(state.readingMode) {
+        val target = if (!initialPositionSet) 0 else pendingSeek
+        if (target >= 0) {
+            if (state.readingMode == ReaderMode.SCROLL) list.scrollToItem(target) else pager.scrollToPage(target)
+            viewModel.setCurrentPage(target)
+            initialPositionSet = true
+            pendingSeek = -1
         }
-    } else {
-        LaunchedEffect(pagerState.currentPage, uiState.readingMode) {
-            if (uiState.readingMode == ReaderMode.PAGE) {
-                viewModel.setCurrentPage(pagerState.currentPage)
-            }
+        switching = false
+        if (state.readingMode == ReaderMode.SCROLL) {
+            snapshotFlow { list.firstVisibleItemIndex }.distinctUntilChanged().collect(viewModel::setCurrentPage)
+        } else {
+            snapshotFlow { pager.settledPage }.distinctUntilChanged().collect(viewModel::setCurrentPage)
         }
     }
-
-    // Sync seek FROM slider TO scroll/pager
-    LaunchedEffect(seekTrigger) {
-        if (seekTrigger >= 0 && seekTrigger < totalPages) {
-            if (uiState.readingMode == ReaderMode.SCROLL) {
-                listState.scrollToItem(seekTrigger)
+    LaunchedEffect(state.currentPage) { if (!dragging) sliderPage = state.currentPage.toFloat() }
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current.density
+    val width = (config.screenWidthDp * density).toInt().coerceIn(1, 1600)
+    val height = (config.screenHeightDp * density).toInt().coerceAtLeast(1)
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pointerInput(viewModel) {
+            detectTapGestures(onTap = { viewModel.toggleOverlay() })
+        }) {
+            if (state.readingMode == ReaderMode.SCROLL) {
+                LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+                    itemsIndexed(state.imageUris, key = { _, uri -> uri }, contentType = { _, _ -> "page" }) { index, uri ->
+                        ReaderPage(uri, index, width, height, scrolling = true)
+                    }
+                }
             } else {
-                pagerState.scrollToPage(seekTrigger)
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0) { index ->
+                    ReaderPage(state.imageUris[index], index, width, height, scrolling = false)
+                }
             }
         }
-    }
-
-    // When switching reading mode, save target page first, seek after widget is ready
-    LaunchedEffect(uiState.readingMode) {
-        val target = uiState.currentPage.coerceIn(0, totalPages.coerceAtLeast(1) - 1)
-        // Small delay to let the new widget (pager/list) settle before seeking
-        delay(50)
-        seekTrigger = target
-    }
-
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Layer 1: Content area
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures { viewModel.toggleOverlay() }
-                }
-        ) {
-            when (uiState.readingMode) {
-                ReaderMode.SCROLL -> {
-                    LazyColumn(state = listState) {
-                        itemsIndexed(uiState.imageUris, key = { _, uri -> uri }) { index, uriStr ->
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalPlatformContext.current)
-                                    .data(Uri.parse(uriStr))
-                                    .crossfade(true)
-                                    .size(Size.ORIGINAL)
-                                    .build(),
-                                contentDescription = "第 ${index + 1} 页",
-                                modifier = Modifier.fillMaxWidth(),
-                                contentScale = ContentScale.FillWidth
-                            )
+        // Only the bars take input; the centre stays available for vertical scrolling.
+        AnimatedVisibility(state.showOverlay, modifier = Modifier.align(Alignment.TopCenter)) {
+            TopAppBar(title = { Text(state.comic!!.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = .85f),
+                    titleContentColor = Color.White, navigationIconContentColor = Color.White))
+        }
+        AnimatedVisibility(state.showOverlay, modifier = Modifier.align(Alignment.BottomCenter)) {
+            Surface(color = Color.Black.copy(alpha = .85f), contentColor = Color.White) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    if (total > 1) Slider(value = sliderPage.coerceIn(0f, (total - 1).toFloat()),
+                        valueRange = 0f..(total - 1).toFloat(),
+                        onValueChange = { dragging = true; sliderPage = it },
+                        onValueChangeFinished = {
+                            val target = sliderPage.toInt().coerceIn(0, total - 1)
+                            scope.launch {
+                                if (state.readingMode == ReaderMode.SCROLL) list.scrollToItem(target) else pager.scrollToPage(target)
+                                viewModel.setCurrentPage(target); dragging = false
+                            }
+                        })
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${state.currentPage + 1} / $total 页", Modifier.weight(1f))
+                        IconButton(enabled = !switching, onClick = {
+                            switching = true
+                            // Change mode first: the inactive pager/list has no layout to scroll yet.
+                            pendingSeek = if (state.readingMode == ReaderMode.SCROLL) list.firstVisibleItemIndex else pager.settledPage
+                            viewModel.setCurrentPage(pendingSeek)
+                            viewModel.toggleReadingMode()
+                        }) {
+                            Icon(if (state.readingMode == ReaderMode.SCROLL) Icons.AutoMirrored.Filled.MenuBook
+                                else Icons.AutoMirrored.Filled.Toc, "切换阅读模式")
                         }
                     }
-                }
-                ReaderMode.PAGE -> {
-                    HorizontalPager(state = pagerState, beyondViewportPageCount = 3) { page ->
-                        val uriStr = uiState.imageUris.getOrNull(page)
-                        if (uriStr != null) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalPlatformContext.current)
-                                    .data(Uri.parse(uriStr))
-                                    .crossfade(true)
-                                    .size(Size.ORIGINAL)
-                                    .build(),
-                                contentDescription = "第 ${page + 1} 页",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Fit
-                            )
+                    if (state.previousComicName != null || state.nextComicName != null) Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = viewModel::goToPreviousComic, enabled = state.previousComicName != null,
+                            modifier = Modifier.weight(1f)) {
+                            Text("上一本", color = if (state.previousComicName != null) Color.White else Color.Gray)
+                        }
+                        TextButton(onClick = viewModel::goToNextComic, enabled = state.nextComicName != null,
+                            modifier = Modifier.weight(1f)) {
+                            Text("下一本", color = if (state.nextComicName != null) Color.White else Color.Gray)
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        // Layer 2: Overlay
-        AnimatedVisibility(
-            visible = uiState.showOverlay,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.3f))
-            ) {
-                TopAppBar(
-                    title = { Text(comic.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Black.copy(alpha = 0.85f),
-                        titleContentColor = Color.White,
-                        navigationIconContentColor = Color.White
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                var sliderPage by remember { mutableIntStateOf(uiState.currentPage) }
-                var isDragging by remember { mutableStateOf(false) }
-
-                // Sync slider from page changes when not dragging
-                LaunchedEffect(uiState.currentPage) {
-                    if (!isDragging) {
-                        sliderPage = uiState.currentPage
-                    }
-                }
-
-                BottomAppBar(
-                    containerColor = Color.Black.copy(alpha = 0.85f),
-                    contentColor = Color.White,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        if (totalPages > 0) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "${sliderPage + 1}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(end = 8.dp)
-                                )
-                                Slider(
-                                    value = sliderPage.toFloat(),
-                                    onValueChange = {
-                                        sliderPage = it.toInt()
-                                        isDragging = true
-                                        seekTrigger = sliderPage
-                                    },
-                                    onValueChangeFinished = {
-                                        isDragging = false
-                                    },
-                                    valueRange = 0f..((totalPages - 1).coerceAtLeast(0)).toFloat(),
-                                    modifier = Modifier.weight(1f).height(20.dp),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                                    )
-                                )
-                                Text(
-                                    text = "$totalPages",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(start = 8.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (totalPages > 0) "${uiState.currentPage + 1} / $totalPages 页" else "无页面",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { viewModel.toggleReadingMode() }) {
-                                Icon(
-                                    imageVector = if (uiState.readingMode == ReaderMode.SCROLL)
-                                        Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Filled.Toc,
-                                    contentDescription = "切换阅读模式",
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+@Composable
+private fun ReaderPage(uri: String, index: Int, width: Int, height: Int, scrolling: Boolean) {
+    val context = LocalPlatformContext.current
+    var ratio by remember(uri) { mutableFloatStateOf(.7071f) }
+    var loaded by remember(uri) { mutableStateOf(false) }
+    var failed by remember(uri) { mutableStateOf(false) }
+    var retry by remember(uri) { mutableIntStateOf(0) }
+    // A real placeholder height prevents LazyColumn from laying out/loading the entire book.
+    val modifier = if (scrolling) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxSize()
+    Box(modifier, contentAlignment = Alignment.Center) {
+        key(retry) {
+            AsyncImage(model = remember(uri, width, height, scrolling, context) {
+                ImageRequest.Builder(context).data(Uri.parse(uri)).crossfade(false)
+                    .size(width, if (scrolling) (height.toLong() * 3).coerceAtMost(minOf(8192L, 8_000_000L / width)).toInt() else height).build()
+            }, contentDescription = "第 ${index + 1} 页", modifier = Modifier.fillMaxSize(),
+                contentScale = if (scrolling) ContentScale.FillWidth else ContentScale.Fit,
+                onSuccess = {
+                    val image = it.result.image
+                    if (image.width > 0 && image.height > 0) ratio = (image.width.toFloat() / image.height).coerceIn(.02f, 10f)
+                    loaded = true; failed = false
+                }, onError = { failed = true; loaded = false })
+        }
+        if (!loaded && !failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+            Text("第 ${index + 1} 页", color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+        }
+        if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("第 ${index + 1} 页加载失败", color = Color.White)
+            TextButton(onClick = { failed = false; loaded = false; retry++ }) { Text("重试此页") }
         }
     }
 }

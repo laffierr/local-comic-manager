@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -48,7 +50,8 @@ fun ComicCoverCard(
     modifier: Modifier = Modifier,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
-    onFavoriteClick: (() -> Unit)? = null
+    onFavoriteClick: (() -> Unit)? = null,
+    tags: List<String> = emptyList()
 ) {
     val coverUri = remember(comic.coverUri) { comic.coverUri?.let { Uri.parse(it) } }
     val titleGradient = remember {
@@ -151,5 +154,6 @@ fun ComicCoverCard(
                 )
             }
         }
+        if (tags.isNotEmpty()) ComicTagStrip(comic.title, tags)
     }
 }

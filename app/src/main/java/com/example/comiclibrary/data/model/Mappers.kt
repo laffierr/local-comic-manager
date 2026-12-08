@@ -1,14 +1,14 @@
 package com.example.comiclibrary.data.model
 
-import com.example.comiclibrary.data.local.entity.CollectionEntity
 import com.example.comiclibrary.data.local.entity.ComicEntity
-import com.example.comiclibrary.data.local.entity.ComicWithCollections
+import com.example.comiclibrary.data.local.entity.ComicWithTags
+import com.example.comiclibrary.data.local.entity.LocalComicEntity
 import com.example.comiclibrary.data.local.entity.TagEntity
 import com.example.comiclibrary.domain.model.Comic
-import com.example.comiclibrary.domain.model.ComicCollection
+import com.example.comiclibrary.domain.model.LocalComic
 import com.example.comiclibrary.domain.model.Tag
 
-fun ComicWithCollections.toDomain(): Comic = Comic(
+fun ComicWithTags.toDomain(): Comic = Comic(
     id = comic.id,
     title = comic.title,
     folderUri = comic.folderUri,
@@ -17,11 +17,10 @@ fun ComicWithCollections.toDomain(): Comic = Comic(
     addedAtMillis = comic.addedAtMillis,
     lastReadAtMillis = comic.lastReadAtMillis,
     isFavorite = comic.isFavorite,
-    collectionNames = collections.map { it.name },
     tags = tags.map { it.name }
 )
 
-fun ComicEntity.toDomain(collections: List<String> = emptyList(), tags: List<String> = emptyList()): Comic = Comic(
+fun ComicEntity.toDomain(tags: List<String> = emptyList()): Comic = Comic(
     id = id,
     title = title,
     folderUri = folderUri,
@@ -30,16 +29,16 @@ fun ComicEntity.toDomain(collections: List<String> = emptyList(), tags: List<Str
     addedAtMillis = addedAtMillis,
     lastReadAtMillis = lastReadAtMillis,
     isFavorite = isFavorite,
-    collectionNames = collections,
     tags = tags
 )
 
-fun CollectionEntity.toDomain(comicCount: Int = 0): ComicCollection = ComicCollection(
+fun LocalComicEntity.toDomain(): LocalComic = LocalComic(
     id = id,
     name = name,
     description = description,
-    createdAtMillis = createdAtMillis,
-    comicCount = comicCount
+    folderUri = folderUri,
+    sourceType = sourceType,
+    createdAtMillis = createdAtMillis
 )
 
 fun TagEntity.toDomain(): Tag = Tag(id = id, name = name)

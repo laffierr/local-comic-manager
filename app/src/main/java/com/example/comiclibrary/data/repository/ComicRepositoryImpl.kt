@@ -78,8 +78,8 @@ class ComicRepositoryImpl @Inject constructor(
     }
 
     override suspend fun refreshCover(id: Long, folderUri: String) {
-        val files = imageEnumerator.listImageFiles(Uri.parse(folderUri))
-        val newCover = files.firstOrNull()?.uri?.toString()
+        val files = imageEnumerator.listImages(Uri.parse(folderUri), sort = false)
+        val newCover = imageEnumerator.cover(files)?.uri?.toString()
         comicDao.updateCoverUri(id, newCover)
     }
 }

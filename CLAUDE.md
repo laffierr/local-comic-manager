@@ -19,9 +19,29 @@ This file provides guidance to Claude Code when working with code in this reposi
 
 ## Project Overview
 
-ComicLibrary（本地漫画管理） — an Android comic library manager app built with Jetpack Compose, targeting SDK 36 (min 26).
+**应用名：漫画**（不要改这个名字，除非用户明确说）
+
+Android 漫画管理应用。Jetpack Compose，SDK 36 (min 26)。
 
 **Tech stack:** Kotlin, Jetpack Compose (Material 3), Hilt DI, Room database, DataStore preferences, Coil image loading, Navigation Compose.
+
+### 待实现：文件组织规则
+
+软件最终形态基于一个**大文件夹**（根目录）来管理漫画。文件夹结构判定规则：
+
+| 文件夹内容 | 判定 | 处理方式 |
+|-----------|------|---------|
+| 只有子文件夹（无图片） | **合集** | 作为"本地漫画"栏中的条目管理，子文件夹=漫画 |
+| 只有图片文件 | **单本漫画** | 自动归入"未收录至合集"文件夹中 |
+| 既有子文件夹又有图片 | 按合集处理 | — |
+
+**首次使用**：必须提示用户绑定（或新建）一个大文件夹。未绑定则所有逻辑不可用。绑定后自动扫描，将合集和单本漫画分别处理。
+
+**合集管理**：
+- 合集中长按漫画可**删除**或**移动到其他合集**（物理移动文件）
+- 点击首页 + 可选择**添加合集**或**添加单本漫画**
+- 添加单本漫画需选择目标合集，添加合集直接创建
+- 所有添加的内容物理移动到软件大文件夹中
 
 ## Build and Commands
 
@@ -97,8 +117,8 @@ Key points:
 
 ### Version Bumping
 每次修改完 bug 或完成功能后，必须在 `app/build.gradle.kts` 中同时推进 `versionCode` 和 `versionName`：
-- `versionCode` 递增 1 (当前 20)
-- `versionName` 按语义化版本递增 (当前 0.6.5)
+- `versionCode` 递增 1 (当前 43)
+- `versionName` 按语义化版本递增 (当前 0.8.14)
 
 版本号规则（语义化版本 SemVer）：
 
@@ -113,7 +133,7 @@ Key points:
 正式发布后（Google Play 上线）建议跳到 `1.0.0`。`versionCode` 只是一个递增整数，Google Play 用它判断哪个包更新——只能递增、不能重复。
 
 ### Git Commits
-每次代码改动完成后，必须执行一次 git commit，记录本次更改的内容。commit message 使用中文描述。
+commit message 使用中文描述。
 
 ### README 同步
 每次修改代码后，检查 README.md 中的功能描述是否仍然准确，如果功能有增删改，同步更新 README。

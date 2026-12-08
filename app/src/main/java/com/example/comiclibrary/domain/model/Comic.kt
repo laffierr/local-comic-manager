@@ -9,6 +9,5 @@ data class Comic(
     val addedAtMillis: Long,
     val lastReadAtMillis: Long?,
     val isFavorite: Boolean = false,
-    val collectionNames: List<String> = emptyList(),
     val tags: List<String> = emptyList()
 )

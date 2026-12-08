@@ -1,0 +1,2 @@
+- [漫画阅读 Bug：子漫画无法加载图片](comic-reading-bug.md) — ✅ 已修复 (v0.8.5)，目录树遍历方案已验证
+- [标签 UI Chip 设计](tag-ui-chip-design.md) — FilterChip + FlowRow 布局方案

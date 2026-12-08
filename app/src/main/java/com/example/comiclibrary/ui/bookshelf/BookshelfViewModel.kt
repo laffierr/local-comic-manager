@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.comiclibrary.data.repository.CollectionRepository
 import com.example.comiclibrary.data.repository.ComicRepository
 import com.example.comiclibrary.data.repository.TagRepository
 import com.example.comiclibrary.domain.model.Comic
@@ -34,7 +33,6 @@ class BookshelfViewModel @Inject constructor(
     private val comicRepository: ComicRepository,
     private val coverScanner: CoverScanner,
     private val tagRepository: TagRepository,
-    private val collectionRepository: CollectionRepository,
     private val imageEnumerator: ImageEnumerator,
     private val favoriteManager: com.example.comiclibrary.util.FavoriteManager,
     @ApplicationContext private val context: Context
@@ -44,9 +42,6 @@ class BookshelfViewModel @Inject constructor(
     val uiState: StateFlow<BookshelfUiState> = _uiState.asStateFlow()
 
     val allTags: StateFlow<List<com.example.comiclibrary.domain.model.Tag>> = tagRepository.observeAllTags()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val allCollections: StateFlow<List<com.example.comiclibrary.domain.model.ComicCollection>> = collectionRepository.observeAllCollections()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -139,14 +134,6 @@ class BookshelfViewModel @Inject constructor(
         _uiState.update { it.copy(showBatchTagDialog = false) }
     }
 
-    fun showBatchCollectionDialog() {
-        _uiState.update { it.copy(showBatchCollectionDialog = true) }
-    }
-
-    fun cancelBatchCollectionDialog() {
-        _uiState.update { it.copy(showBatchCollectionDialog = false) }
-    }
-
     fun batchFavorite() {
         viewModelScope.launch {
             _uiState.value.selectedIds.forEach { id ->
@@ -193,16 +180,6 @@ class BookshelfViewModel @Inject constructor(
                 tagRepository.addTagToComic(comicId, tagId)
             }
             _uiState.update { it.copy(showBatchTagDialog = false) }
-            exitSelectionMode()
-        }
-    }
-
-    fun batchAddToCollection(collectionId: Long) {
-        viewModelScope.launch {
-            _uiState.value.selectedIds.forEach { comicId ->
-                collectionRepository.addComicToCollection(comicId, collectionId)
-            }
-            _uiState.update { it.copy(showBatchCollectionDialog = false) }
             exitSelectionMode()
         }
     }
@@ -324,25 +301,10 @@ class BookshelfViewModel @Inject constructor(
                     }
                 }
 
-                // Create collection named after parent folder
-                val collectionId = if (importedIds.isNotEmpty()) {
-                    val id = collectionRepository.createCollection(
-                        name = collectionName,
-                        description = "共 ${importedIds.size} 本漫画"
-                    )
-                    for (comicId in importedIds) {
-                        collectionRepository.addComicToCollection(comicId, id)
-                    }
-                    id
-                } else {
-                    -1L
-                }
-
                 _uiState.update { it.copy(
                     batchImportInProgress = false,
                     batchImportResult = BatchImportResult(
-                        collectionId = collectionId,
-                        collectionName = collectionName,
+                        parentName = collectionName,
                         importedCount = importedIds.size,
                         skippedCount = skipped
                     )

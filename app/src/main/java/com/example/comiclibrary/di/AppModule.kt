@@ -3,9 +3,9 @@ package com.example.comiclibrary.di
 import android.content.Context
 import androidx.room.Room
 import com.example.comiclibrary.data.local.AppDatabase
-import com.example.comiclibrary.data.local.dao.CollectionDao
-import com.example.comiclibrary.data.local.dao.ComicCollectionDao
 import com.example.comiclibrary.data.local.dao.ComicDao
+import com.example.comiclibrary.data.local.dao.LocalComicDao
+import com.example.comiclibrary.data.local.dao.SubfolderDao
 import com.example.comiclibrary.data.local.dao.TagDao
 import dagger.Module
 import dagger.Provides
@@ -29,9 +29,9 @@ object AppModule {
     @Provides
     fun provideComicDao(db: AppDatabase): ComicDao = db.comicDao()
     @Provides
-    fun provideCollectionDao(db: AppDatabase): CollectionDao = db.collectionDao()
+    fun provideLocalComicDao(db: AppDatabase): LocalComicDao = db.localComicDao()
     @Provides
-    fun provideComicCollectionDao(db: AppDatabase): ComicCollectionDao = db.comicCollectionDao()
+    fun provideSubfolderDao(db: AppDatabase): SubfolderDao = db.subfolderDao()
     @Provides
     fun provideTagDao(db: AppDatabase): TagDao = db.tagDao()
 }

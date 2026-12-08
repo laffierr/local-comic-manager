@@ -88,7 +88,6 @@ fun BookshelfScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
-    val allCollections by viewModel.allCollections.collectAsStateWithLifecycle()
     val tagRows by viewModel.comicsForTagRows.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -137,9 +136,6 @@ fun BookshelfScreen(
                         }
                         IconButton(onClick = { viewModel.showBatchTagDialog() }) {
                             Icon(Icons.Outlined.Sell, contentDescription = "打标签")
-                        }
-                        IconButton(onClick = { viewModel.showBatchCollectionDialog() }) {
-                            Icon(Icons.Filled.CreateNewFolder, contentDescription = "添加到收藏夹")
                         }
                         IconButton(onClick = { viewModel.batchDelete() }) {
                             Icon(Icons.Filled.Delete, contentDescription = "删除")
@@ -436,32 +432,6 @@ fun BookshelfScreen(
         )
     }
 
-    // Batch collection dialog
-    if (uiState.showBatchCollectionDialog) {
-        AlertDialog(
-            onDismissRequest = { viewModel.cancelBatchCollectionDialog() },
-            title = { Text("添加到收藏夹") },
-            text = {
-                LazyColumn {
-                    items(allCollections) { col ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(onClick = { viewModel.batchAddToCollection(col.id) })
-                                .padding(8.dp)
-                        ) {
-                            Text(col.name)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { viewModel.cancelBatchCollectionDialog() }) { Text("取消") }
-            }
-        )
-    }
-
     // Batch import progress dialog
     if (uiState.batchImportInProgress) {
         AlertDialog(
@@ -503,26 +473,14 @@ fun BookshelfScreen(
             text = {
                 Text(
                     if (result.importedCount > 0) {
-                        "已导入 ${result.importedCount} 本漫画到收藏夹「${result.collectionName}」\n跳过 ${result.skippedCount} 项"
+                        "已导入 ${result.importedCount} 本漫画\n跳过 ${result.skippedCount} 项"
                     } else {
                         "没有导入任何漫画\n跳过 ${result.skippedCount} 项"
                     }
                 )
             },
             confirmButton = {
-                if (result.importedCount > 0) {
-                    TextButton(onClick = {
-                        viewModel.dismissBatchImportResult()
-                        onNavigateToCollection(result.collectionId)
-                    }) { Text("查看收藏夹") }
-                } else {
-                    TextButton(onClick = { viewModel.dismissBatchImportResult() }) { Text("关闭") }
-                }
-            },
-            dismissButton = {
-                if (result.importedCount > 0) {
-                    TextButton(onClick = { viewModel.dismissBatchImportResult() }) { Text("关闭") }
-                }
+                TextButton(onClick = { viewModel.dismissBatchImportResult() }) { Text("关闭") }
             }
         )
     }

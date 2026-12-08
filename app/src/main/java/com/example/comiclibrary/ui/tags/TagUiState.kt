@@ -8,5 +8,6 @@ data class TagUiState(
     val editingTagId: Long? = null,
     val deleteConfirmTagId: Long? = null,
     val selectionMode: Boolean = false,
-    val selectedIds: Set<Long> = emptySet()
+    val selectedIds: Set<Long> = emptySet(),
+    val snackbarMessage: String? = null
 )

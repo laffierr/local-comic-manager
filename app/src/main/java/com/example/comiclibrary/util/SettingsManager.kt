@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -33,8 +34,9 @@ class SettingsManager @Inject constructor(
 ) {
     private val themeKey = stringPreferencesKey("theme_mode")
     private val gridColumnsKey = intPreferencesKey("grid_columns")
-    private val pinnedCollectionsKey = stringSetPreferencesKey("pinned_collections")
     private val themeColorKey = stringPreferencesKey("theme_color")
+    private val rootFolderUriKey = stringPreferencesKey("root_folder_uri")
+    private val rootFolderNameKey = stringPreferencesKey("root_folder_name")
 
     // ---- ThemeMode: DataStore-backed Flow ----
 
@@ -60,14 +62,32 @@ class SettingsManager @Inject constructor(
     // ---- Grid columns ----
 
     val gridColumns: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[gridColumnsKey] ?: 3
+        (prefs[gridColumnsKey] ?: 3).coerceIn(2, 5)
     }.distinctUntilChanged()
 
-    // ---- Pinned collections ----
+    // ---- Root folder (大文件夹) ----
 
-    val pinnedCollectionIds: Flow<Set<String>> = context.dataStore.data.map { prefs ->
-        prefs[pinnedCollectionsKey] ?: emptySet()
+    val rootFolderUri: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[rootFolderUriKey]
     }.distinctUntilChanged()
+
+    val rootFolderName: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[rootFolderNameKey]
+    }.distinctUntilChanged()
+
+    suspend fun setRootFolder(uri: String, name: String) {
+        context.dataStore.edit { prefs ->
+            prefs[rootFolderUriKey] = uri
+            prefs[rootFolderNameKey] = name
+        }
+    }
+
+    suspend fun clearRootFolder() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(rootFolderUriKey)
+            prefs.remove(rootFolderNameKey)
+        }
+    }
 
     // ---- Write methods ----
 
@@ -89,12 +109,4 @@ class SettingsManager @Inject constructor(
         }
     }
 
-    suspend fun togglePinnedCollection(collectionId: Long) {
-        context.dataStore.edit { prefs ->
-            val current = prefs[pinnedCollectionsKey]?.toMutableSet() ?: mutableSetOf()
-            val idStr = collectionId.toString()
-            if (current.contains(idStr)) current.remove(idStr) else current.add(idStr)
-            prefs[pinnedCollectionsKey] = current
-        }
-    }
 }

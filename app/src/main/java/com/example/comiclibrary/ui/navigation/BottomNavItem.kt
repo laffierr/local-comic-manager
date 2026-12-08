@@ -1,10 +1,8 @@
 package com.example.comiclibrary.ui.navigation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class BottomNavItem(
@@ -13,16 +11,10 @@ enum class BottomNavItem(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    BOOKSHELF(
-        screen = Screen.Bookshelf,
-        label = "书架",
-        selectedIcon = Icons.AutoMirrored.Filled.LibraryBooks,
-        unselectedIcon = Icons.AutoMirrored.Outlined.LibraryBooks
-    ),
-    FAVORITES(
-        screen = Screen.Favorites,
-        label = "收藏夹",
-        selectedIcon = Icons.Filled.Favorite,
-        unselectedIcon = Icons.Outlined.FavoriteBorder
+    LOCAL_COMICS(
+        screen = Screen.LocalComics,
+        label = "本地漫画",
+        selectedIcon = Icons.Filled.Folder,
+        unselectedIcon = Icons.Outlined.Folder
     )
 }

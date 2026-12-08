@@ -8,7 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.example.comiclibrary.data.local.entity.ComicEntity
-import com.example.comiclibrary.data.local.entity.ComicWithCollections
+import com.example.comiclibrary.data.local.entity.ComicWithTags
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -16,23 +16,23 @@ interface ComicDao {
 
     @Transaction
     @Query("SELECT * FROM comics ORDER BY addedAtMillis DESC")
-    fun observeAllComics(): Flow<List<ComicWithCollections>>
+    fun observeAllComics(): Flow<List<ComicWithTags>>
 
     @Transaction
     @Query("SELECT * FROM comics WHERE id = :id")
-    fun observeComicById(id: Long): Flow<ComicWithCollections?>
+    fun observeComicById(id: Long): Flow<ComicWithTags?>
 
     @Transaction
     @Query("SELECT * FROM comics ORDER BY RANDOM() LIMIT :limit")
-    fun observeRandomComics(limit: Int): Flow<List<ComicWithCollections>>
+    fun observeRandomComics(limit: Int): Flow<List<ComicWithTags>>
 
     @Transaction
     @Query("SELECT * FROM comics ORDER BY addedAtMillis DESC LIMIT :limit")
-    fun observeRecentComics(limit: Int): Flow<List<ComicWithCollections>>
+    fun observeRecentComics(limit: Int): Flow<List<ComicWithTags>>
 
     @Transaction
     @Query("SELECT * FROM comics WHERE isFavorite = 1 ORDER BY addedAtMillis DESC")
-    fun observeFavoriteComics(): Flow<List<ComicWithCollections>>
+    fun observeFavoriteComics(): Flow<List<ComicWithTags>>
 
     @Query("SELECT COUNT(*) FROM comics")
     fun observeComicCount(): Flow<Int>

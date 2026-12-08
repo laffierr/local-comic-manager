@@ -1,5 +1,7 @@
 package com.example.comiclibrary.ui.tags
 
+import android.database.sqlite.SQLiteConstraintException
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.comiclibrary.data.repository.TagRepository
@@ -42,9 +44,19 @@ class TagViewModel @Inject constructor(
     fun updateTag(id: Long, name: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            tagRepository.updateTag(id, name.trim())
-            _uiState.value = TagUiState()
+            try {
+                tagRepository.updateTag(id, name.trim())
+                _uiState.value = TagUiState()
+            } catch (e: IllegalArgumentException) {
+                _uiState.update { it.copy(snackbarMessage = e.message) }
+            } catch (_: SQLiteConstraintException) {
+                _uiState.update { it.copy(snackbarMessage = "标签已变更，请重试") }
+            }
         }
+    }
+
+    fun dismissSnackbar() {
+        _uiState.update { it.copy(snackbarMessage = null) }
     }
 
     fun requestDelete(tagId: Long) { _uiState.value = _uiState.value.copy(deleteConfirmTagId = tagId) }

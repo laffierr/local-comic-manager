@@ -17,7 +17,6 @@ data class BookshelfUiState(
     val selectionMode: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
     val showBatchTagDialog: Boolean = false,
-    val showBatchCollectionDialog: Boolean = false,
     val selectedTagIds: Set<Long> = emptySet(),
     val selectedTagName: String? = null,
     val error: String? = null,
@@ -31,8 +30,7 @@ data class BookshelfUiState(
 )
 
 data class BatchImportResult(
-    val collectionId: Long,
-    val collectionName: String,
+    val parentName: String,
     val importedCount: Int,
     val skippedCount: Int
 )
