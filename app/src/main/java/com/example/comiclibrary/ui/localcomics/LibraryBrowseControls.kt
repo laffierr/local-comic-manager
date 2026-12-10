@@ -64,7 +64,9 @@ internal fun ComicOrderControl(order: ComicOrder, onOrderChange: (ComicOrder) ->
 internal fun ComicRatingDialog(title: String, rating: Int?, onChoose: (Int?) -> Unit, onDismiss: () -> Unit) {
     var choice by rememberSaveable(title, rating) { mutableStateOf(rating) }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (choice != null && choice != rating) onChoose(choice) else onDismiss()
+        },
         icon = { Icon(Icons.Default.Star, null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("漫画评分") },
         text = {
@@ -96,8 +98,10 @@ internal fun ComicRatingDialog(title: String, rating: Int?, onChoose: (Int?) -> 
             Button(onClick = { onChoose(choice) }, enabled = choice != null && choice != rating) { Text("保存评分") }
         },
         dismissButton = {
-            if (rating != null) TextButton(onClick = { onChoose(null) }) { Text("清除评分") }
-            else TextButton(onClick = onDismiss) { Text("取消") }
+            Row {
+                if (rating != null) TextButton(onClick = { onChoose(null) }) { Text("清除评分") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
         }
     )
 }

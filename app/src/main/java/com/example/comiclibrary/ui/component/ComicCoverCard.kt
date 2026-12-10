@@ -67,10 +67,9 @@ fun ComicCoverCard(
     }
 
     Card(
-        modifier = modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongClick
-        ),
+        modifier = if (selectionMode) modifier.combinedClickable(
+            onClick = onClick, onLongClick = onLongClick
+        ) else modifier,
         shape = cardShape,
         elevation = CardDefaults.cardElevation(
             defaultElevation = if (isSelected) 6.dp else 2.dp
@@ -82,7 +81,10 @@ fun ComicCoverCard(
         ),
         border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
     ) {
-        Box {
+        // 普通浏览只允许点击封面进入阅读，评分、标签与卡片留白不作为阅读入口。
+        Box(modifier = if (selectionMode) Modifier else Modifier.combinedClickable(
+            onClick = onClick, onLongClick = onLongClick
+        )) {
             AsyncImage(
                 model = coverUri,
                 contentDescription = comic.title,
